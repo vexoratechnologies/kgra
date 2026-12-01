@@ -62,6 +62,22 @@ class FirestoreService {
         .set(user.toJson());
   }
 
+  /// Saves multiple UserModel instances inside the USERS collection in batch.
+  Future<void> saveUsersBatch(List<UserModel> users) async {
+    if (users.isEmpty) return;
+    await _ensureAuthSession();
+    const int batchSize = 450;
+    for (int i = 0; i < users.length; i += batchSize) {
+      final chunk = users.skip(i).take(batchSize).toList();
+      final batch = _firestore.batch();
+      for (final user in chunk) {
+        final docRef = _firestore.collection(FirestoreCollections.users).doc(user.uid);
+        batch.set(docRef, user.toJson(), SetOptions(merge: true));
+      }
+      await batch.commit();
+    }
+  }
+
   /// Retrieves a user document by UID.
   Future<UserModel?> getUserByUid(String uid) async {
     final docSnapshot = await _firestore
@@ -250,6 +266,192 @@ class FirestoreService {
         .collection(FirestoreCollections.users)
         .doc(uid)
         .delete();
+  }
+
+  /// Logs an administrative action (e.g. edit, delete) to Firestore ADMIN_LOGS.
+  Future<void> logAdminAction({
+    required String action,
+    required String adminUsername,
+    required String adminRole,
+    required String targetUid,
+    String? targetName,
+    String? targetMembershipId,
+    Map<String, dynamic>? details,
+  }) async {
+    try {
+      await _ensureAuthSession();
+      await _firestore.collection(FirestoreCollections.adminLogs).add({
+        'action': action,
+        'adminUsername': adminUsername,
+        'adminRole': adminRole,
+        'targetUid': targetUid,
+        'targetName': targetName,
+        'targetMembershipId': targetMembershipId,
+        'details': details,
+        'timestamp': FieldValue.serverTimestamp(),
+        'createdAt': DateTime.now().toIso8601String(),
+      });
+      debugPrint('📝 [ADMIN_LOG] $action by $adminUsername ($adminRole) on $targetName ($targetMembershipId) [$targetUid]');
+    } catch (e) {
+      debugPrint('❌ Failed to save admin action log: $e');
+    }
+  }
+
+  /// Option B: Full Sequential Re-numbering (01 to 200 with Zero Gaps)
+  /// Closes missing #40 & #46, positions Noufal MV, Falahh, and Remesh Kumar, keeps 01..39,
+  /// and ensures all 200 approved members are strictly sequential with global counter reset to 200.
+  Future<Map<String, dynamic>> resequenceMembersContinuation() async {
+    try {
+      await _ensureAuthSession();
+      final usersSnap = await _firestore.collection(FirestoreCollections.users).get();
+      final seqRegExp = RegExp(r'^([A-Z/]+)(\d+)$');
+
+      final approvedDocs = <Map<String, dynamic>>[];
+      DocumentReference<Map<String, dynamic>>? asd123DocRef;
+
+      for (final doc in usersSnap.docs) {
+        final data = doc.data();
+        final memId = (data['membershipId'] ?? data['membership_id'] ?? '').toString().trim();
+        final name = (data['name'] ?? data['fullName'] ?? '').toString();
+
+        if (memId == 'asd123' || (name.toLowerCase() == 'fares' && data['zone'] == 'State')) {
+          asd123DocRef = doc.reference;
+          continue;
+        }
+
+        final status = (data['status'] ?? '').toString().toLowerCase();
+        final isApproved = data['isApproved'] == true;
+        if (status == 'approved' || isApproved) {
+          approvedDocs.add({
+            'docRef': doc.reference,
+            'name': name,
+            'oldMemId': memId,
+            'data': data,
+          });
+        }
+      }
+
+      if (approvedDocs.isEmpty) {
+        return {'success': true, 'updatedCount': 0, 'message': 'No approved members found.'};
+      }
+
+      // Classify into ordered segments
+      Map<String, dynamic>? noufal;
+      final early39 = <Map<String, dynamic>>[];
+      final mid4 = <Map<String, dynamic>>[];
+      Map<String, dynamic>? falahh;
+      Map<String, dynamic>? remesh;
+      final rest = <Map<String, dynamic>>[];
+
+      for (final item in approvedDocs) {
+        final memId = item['oldMemId'] as String;
+        final match = seqRegExp.firstMatch(memId);
+        final num = match != null ? (int.tryParse(match.group(2)!) ?? 0) : 0;
+        final nameLower = (item['name'] as String).toLowerCase();
+
+        if (nameLower.contains('noufal')) {
+          noufal = item;
+        } else if (nameLower.contains('falahh')) {
+          falahh = item;
+        } else if (nameLower.contains('remesh kumar')) {
+          remesh = item;
+        } else if (num >= 1 && num <= 39) {
+          early39.add({...item, 'num': num});
+        } else if (num >= 41 && num <= 44) {
+          mid4.add({...item, 'num': num});
+        } else {
+          rest.add({...item, 'num': num});
+        }
+      }
+
+      early39.sort((a, b) => (a['num'] as int).compareTo(b['num'] as int));
+      mid4.sort((a, b) => (a['num'] as int).compareTo(b['num'] as int));
+      rest.sort((a, b) => (a['num'] as int).compareTo(b['num'] as int));
+
+      final ordered = <Map<String, dynamic>>[
+        ...early39,
+        ...mid4,
+        if (noufal != null) noufal,
+        if (falahh != null) falahh,
+        if (remesh != null) remesh,
+        ...rest,
+      ];
+
+      var batch = _firestore.batch();
+      var count = 0;
+      var totalUpdated = 0;
+
+      for (int i = 0; i < ordered.length; i++) {
+        final item = ordered[i];
+        final targetSeq = i + 1;
+        final oldMemId = item['oldMemId'] as String;
+        final match = seqRegExp.firstMatch(oldMemId);
+        final prefix = match != null ? match.group(1)! : ('${oldMemId.split('/')[0]}/');
+        final newMemId = '$prefix${targetSeq.toString().padLeft(2, '0')}';
+
+        if (oldMemId != newMemId) {
+          final ref = item['docRef'] as DocumentReference<Map<String, dynamic>>;
+          batch.update(ref, {
+            'membershipId': newMemId,
+            'previousMembershipId': oldMemId,
+            'updatedAt': FieldValue.serverTimestamp(),
+          });
+          count++;
+          totalUpdated++;
+
+          if (count >= 400) {
+            await batch.commit();
+            batch = _firestore.batch();
+            count = 0;
+          }
+        }
+      }
+
+      if (asd123DocRef != null) {
+        batch.update(asd123DocRef, {
+          'membershipId': null,
+          'note': 'Invalid test ID asd123 removed during Option B resequencing',
+          'updatedAt': FieldValue.serverTimestamp(),
+        });
+        count++;
+      }
+
+      final newMaxCounter = ordered.length;
+
+      final counterRef = _firestore.collection(FirestoreCollections.counters).doc('zone_counters');
+      batch.set(counterRef, {
+        'global_counter': newMaxCounter,
+        'lastResequencedAt': FieldValue.serverTimestamp(),
+      }, SetOptions(merge: true));
+      count++;
+
+      final logRef = _firestore.collection(FirestoreCollections.adminLogs).doc();
+      batch.set(logRef, {
+        'action': 'OPTION_B_RENUMBER_MIGRATION',
+        'adminUsername': 'super_admin_ui',
+        'adminRole': 'super_admin',
+        'totalApprovedMembers': ordered.length,
+        'totalUpdatedMembers': totalUpdated,
+        'newMaxCounter': newMaxCounter,
+        'timestamp': FieldValue.serverTimestamp(),
+        'createdAt': DateTime.now().toIso8601String(),
+      });
+      count++;
+
+      if (count > 0) {
+        await batch.commit();
+      }
+
+      return {
+        'success': true,
+        'updatedCount': totalUpdated,
+        'newMaxCounter': newMaxCounter,
+        'message': 'Successfully applied Option B! $totalUpdated members updated. Numbering is now strictly 01 to $newMaxCounter with zero gaps.',
+      };
+    } catch (e) {
+      debugPrint('Error applying Option B resequencing: $e');
+      return {'success': false, 'error': e.toString()};
+    }
   }
 
   // ==========================================
@@ -879,14 +1081,16 @@ class FirestoreService {
       }
 
       int maxNum = 0;
-      final digitsRegExp = RegExp(r'(\d+)');
+      // Match only valid sequence numbers at the end following a slash '/'
+      final seqRegExp = RegExp(r'/(\d+)$');
 
       for (final doc in usersSnap.docs) {
         final data = doc.data();
         final memId = (data['membershipId'] ?? data['membership_id'] ?? data['memberId'] ?? data['id']) as String?;
         if (memId != null && memId.trim().isNotEmpty) {
-          final matches = digitsRegExp.allMatches(memId.trim());
-          for (final match in matches) {
+          final trimmed = memId.trim();
+          final match = seqRegExp.firstMatch(trimmed);
+          if (match != null) {
             final numVal = int.tryParse(match.group(1) ?? '');
             if (numVal != null && numVal > maxNum) {
               maxNum = numVal;
@@ -897,12 +1101,6 @@ class FirestoreService {
 
       final totalUsers = usersSnap.docs.length;
       debugPrint('🔍 [_findMaxMembershipSeqFromUsers] totalDocs: $totalUsers, maxParsedNum: $maxNum');
-
-      // If total users in database is greater than maxNum,
-      // sequential counter should at least be totalUsers
-      if (totalUsers > maxNum) {
-        maxNum = totalUsers;
-      }
 
       return maxNum;
     } catch (e) {

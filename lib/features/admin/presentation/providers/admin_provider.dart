@@ -320,6 +320,7 @@ class AdminProvider extends ChangeNotifier {
         _pendingUsers.removeAt(userIndex);
         _approvedUsers.removeWhere((u) => u.uid == uid);
         _approvedUsers.add(user);
+        _sortApprovedUsers();
       }
       _userImages.remove(uid);
       notifyListeners();
@@ -378,7 +379,34 @@ class AdminProvider extends ChangeNotifier {
   Future<bool> deleteUser(String uid) async {
     _setError(null);
     try {
+      // Find user details before deletion for audit trail
+      final userToDelete = _pendingUsers.cast<UserModel?>().firstWhere(
+            (u) => u?.uid == uid,
+            orElse: () => _approvedUsers.cast<UserModel?>().firstWhere(
+              (u) => u?.uid == uid,
+              orElse: () => _rejectedUsers.cast<UserModel?>().firstWhere(
+                (u) => u?.uid == uid,
+                orElse: () => null,
+              ),
+            ),
+          );
+
       await _adminRepository.deleteUser(uid);
+
+      // Audit Log deletion
+      final admin = _currentAdmin;
+      await _adminRepository.logAdminAction(
+        action: 'DELETE_MEMBER',
+        adminUsername: admin?.username ?? 'system_admin',
+        adminRole: admin?.role ?? 'admin',
+        targetUid: uid,
+        targetName: userToDelete?.name,
+        targetMembershipId: userToDelete?.membershipId,
+        details: {
+          'deletedMember': userToDelete?.toJson(),
+        },
+      );
+
       _pendingUsers.removeWhere((u) => u.uid == uid);
       _approvedUsers.removeWhere((u) => u.uid == uid);
       _rejectedUsers.removeWhere((u) => u.uid == uid);
@@ -422,11 +450,26 @@ class AdminProvider extends ChangeNotifier {
     try {
       await _ensureAuthSession();
       _approvedUsers = await _adminRepository.getUsersByStatus('approved');
+      _sortApprovedUsers();
     } catch (e) {
       _setError('Failed to fetch approved users: ${e.toString()}');
     } finally {
       _setLoading(false);
     }
+  }
+
+  int _extractSeqNum(UserModel u) {
+    final id = u.membershipId;
+    if (id == null || id.trim().isEmpty) return 999999;
+    final match = RegExp(r'/(\d+)$').firstMatch(id.trim());
+    if (match != null) {
+      return int.tryParse(match.group(1)!) ?? 999999;
+    }
+    return 999999;
+  }
+
+  void _sortApprovedUsers() {
+    _approvedUsers.sort((a, b) => _extractSeqNum(a).compareTo(_extractSeqNum(b)));
   }
 
   /// Fetches rejected registrations from database.
@@ -447,7 +490,44 @@ class AdminProvider extends ChangeNotifier {
   Future<bool> updateUser(UserModel user) async {
     _setError(null);
     try {
+      // Find old user details before updating for audit comparison
+      final oldUser = _pendingUsers.cast<UserModel?>().firstWhere(
+            (u) => u?.uid == user.uid,
+            orElse: () => _approvedUsers.cast<UserModel?>().firstWhere(
+              (u) => u?.uid == user.uid,
+              orElse: () => _rejectedUsers.cast<UserModel?>().firstWhere(
+                (u) => u?.uid == user.uid,
+                orElse: () => null,
+              ),
+            ),
+          );
+
       await _adminRepository.updateUser(user);
+
+      // Audit Log for editing
+      final admin = _currentAdmin;
+      final changes = <String, dynamic>{};
+      if (oldUser != null) {
+        if (oldUser.name != user.name) changes['name'] = {'old': oldUser.name, 'new': user.name};
+        if (oldUser.phoneNumber != user.phoneNumber) changes['phone'] = {'old': oldUser.phoneNumber, 'new': user.phoneNumber};
+        if (oldUser.membershipId != user.membershipId) changes['membershipId'] = {'old': oldUser.membershipId, 'new': user.membershipId};
+        if (oldUser.zone != user.zone) changes['zone'] = {'old': oldUser.zone, 'new': user.zone};
+        if (oldUser.designation != user.designation) changes['designation'] = {'old': oldUser.designation, 'new': user.designation};
+        if (oldUser.institution != user.institution) changes['institution'] = {'old': oldUser.institution, 'new': user.institution};
+        if (oldUser.status != user.status) changes['status'] = {'old': oldUser.status, 'new': user.status};
+      }
+
+      await _adminRepository.logAdminAction(
+        action: 'EDIT_MEMBER',
+        adminUsername: admin?.username ?? 'system_admin',
+        adminRole: admin?.role ?? 'admin',
+        targetUid: user.uid,
+        targetName: user.name,
+        targetMembershipId: user.membershipId,
+        details: {
+          'changes': changes,
+        },
+      );
 
       // Update in pendingUsers if present
       final pendingIdx = _pendingUsers.indexWhere((u) => u.uid == user.uid);
@@ -464,6 +544,7 @@ class AdminProvider extends ChangeNotifier {
       if (approvedIdx != -1) {
         if (user.status == 'approved') {
           _approvedUsers[approvedIdx] = user;
+          _sortApprovedUsers();
         } else {
           _approvedUsers.removeAt(approvedIdx);
         }
@@ -482,6 +563,7 @@ class AdminProvider extends ChangeNotifier {
       // If status changed to a new list, insert if not already present
       if (user.status == 'approved' && !_approvedUsers.any((u) => u.uid == user.uid)) {
         _approvedUsers.add(user);
+        _sortApprovedUsers();
       } else if (user.status == 'pending' && !_pendingUsers.any((u) => u.uid == user.uid)) {
         _pendingUsers.add(user);
       } else if (user.status == 'rejected' && !_rejectedUsers.any((u) => u.uid == user.uid)) {
@@ -493,6 +575,26 @@ class AdminProvider extends ChangeNotifier {
     } catch (e) {
       _setError('Failed to update user: ${e.toString()}');
       return false;
+    }
+  }
+
+  /// Triggers resequencing migration (shifts 124..277 -> 49..202) and refreshes users.
+  Future<Map<String, dynamic>> resequenceMembersContinuation() async {
+    _setLoading(true);
+    _setError(null);
+    try {
+      final result = await _adminRepository.resequenceMembersContinuation();
+      await Future.wait([
+        fetchPendingUsers(),
+        fetchApprovedUsers(),
+        fetchRejectedUsers(),
+      ]);
+      _setLoading(false);
+      return result;
+    } catch (e) {
+      _setError('Resequencing failed: ${e.toString()}');
+      _setLoading(false);
+      return {'success': false, 'error': e.toString()};
     }
   }
 
@@ -592,6 +694,105 @@ class AdminProvider extends ChangeNotifier {
     }
 
     return await updateUser(updatedUser);
+  }
+
+  /// Adds multiple members to a committee in batch.
+  Future<int> addMembersToCommitteeBatch({
+    required List<String> uids,
+    CommitteeType? type,
+    bool? isState,
+    required String defaultRole,
+    String? zone,
+  }) async {
+    if (uids.isEmpty) return 0;
+    _setLoading(true);
+    _setError(null);
+    try {
+      final effectiveType =
+          type ??
+          (isState == true ? CommitteeType.state : CommitteeType.executive);
+
+      final List<UserModel> usersToUpdate = [];
+      for (final uid in uids) {
+        final idx = _approvedUsers.indexWhere((u) => u.uid == uid);
+        if (idx == -1) continue;
+        final user = _approvedUsers[idx];
+
+        String roleToSave;
+        if (effectiveType == CommitteeType.zonal) {
+          if (user.zonalCommitteeRole != null &&
+              user.zonalCommitteeRole!.trim().isNotEmpty) {
+            roleToSave = user.zonalCommitteeRole!.trim();
+          } else if (user.designation != null &&
+              user.designation!.trim().isNotEmpty) {
+            roleToSave = user.designation!.trim();
+          } else {
+            roleToSave = defaultRole;
+          }
+        } else if (effectiveType == CommitteeType.state) {
+          if (user.stateCommitteeRole != null &&
+              user.stateCommitteeRole!.trim().isNotEmpty) {
+            roleToSave = user.stateCommitteeRole!.trim();
+          } else if (user.designation != null &&
+              user.designation!.trim().isNotEmpty) {
+            roleToSave = user.designation!.trim();
+          } else {
+            roleToSave = defaultRole;
+          }
+        } else {
+          if (user.executiveCommitteeRole != null &&
+              user.executiveCommitteeRole!.trim().isNotEmpty) {
+            roleToSave = user.executiveCommitteeRole!.trim();
+          } else if (user.designation != null &&
+              user.designation!.trim().isNotEmpty) {
+            roleToSave = user.designation!.trim();
+          } else {
+            roleToSave = defaultRole;
+          }
+        }
+
+        final targetZone = (user.zone != null && user.zone!.trim().isNotEmpty)
+            ? user.zone
+            : (zone != null && zone != 'All' ? zone : null);
+
+        UserModel updatedUser;
+        switch (effectiveType) {
+          case CommitteeType.state:
+            updatedUser = user.copyWith(stateCommitteeRole: roleToSave);
+            break;
+          case CommitteeType.executive:
+            updatedUser = user.copyWith(executiveCommitteeRole: roleToSave);
+            break;
+          case CommitteeType.zonal:
+            updatedUser = user.copyWith(
+              zonalCommitteeRole: roleToSave,
+              zone: targetZone,
+            );
+            break;
+        }
+        usersToUpdate.add(updatedUser);
+      }
+
+      if (usersToUpdate.isEmpty) return 0;
+
+      await _adminRepository.saveUsersBatch(usersToUpdate);
+
+      // Update local cache
+      for (final updated in usersToUpdate) {
+        final idx = _approvedUsers.indexWhere((u) => u.uid == updated.uid);
+        if (idx != -1) {
+          _approvedUsers[idx] = updated;
+        }
+      }
+      _sortApprovedUsers();
+      notifyListeners();
+      return usersToUpdate.length;
+    } catch (e) {
+      _setError('Failed to batch add members to committee: ${e.toString()}');
+      return 0;
+    } finally {
+      _setLoading(false);
+    }
   }
 
   // ==========================================

@@ -7,7 +7,9 @@ import 'package:image_picker/image_picker.dart';
 import 'package:intl/intl.dart';
 
 import '../../../../core/routes/app_routes.dart';
+import '../../../../core/services/storage_service.dart';
 import '../../../../core/theme/app_colors.dart';
+import '../../../../injection.dart';
 import '../../../../core/theme/app_radius.dart';
 import '../../../../core/theme/app_spacing.dart';
 import '../../../../core/theme/app_text_style.dart';
@@ -1109,22 +1111,36 @@ class _SuperAdminDashboardState extends State<SuperAdminDashboard> {
       ];
     }
 
-    final filteredUsers = users.where((u) {
-      final matchesQuery =
-          _userSearchQuery.isEmpty ||
-          u.name.toLowerCase().contains(_userSearchQuery.toLowerCase()) ||
-          u.phoneNumber.contains(_userSearchQuery) ||
-          (u.membershipId != null &&
-              u.membershipId!.toLowerCase().contains(
-                _userSearchQuery.toLowerCase(),
-              )) ||
-          (u.zone != null &&
-              u.zone!.toLowerCase().contains(_userSearchQuery.toLowerCase()));
+    final filteredUsers =
+        users.where((u) {
+          final matchesQuery =
+              _userSearchQuery.isEmpty ||
+              u.name.toLowerCase().contains(_userSearchQuery.toLowerCase()) ||
+              u.phoneNumber.contains(_userSearchQuery) ||
+              (u.membershipId != null &&
+                  u.membershipId!.toLowerCase().contains(
+                    _userSearchQuery.toLowerCase(),
+                  )) ||
+              (u.zone != null &&
+                  u.zone!.toLowerCase().contains(
+                    _userSearchQuery.toLowerCase(),
+                  ));
 
-      final matchesStatus =
-          _statusFilter == 'All Statuses' || u.status == _statusFilter;
-      return matchesQuery && matchesStatus;
-    }).toList();
+          final matchesStatus =
+              _statusFilter == 'All Statuses' || u.status == _statusFilter;
+          return matchesQuery && matchesStatus;
+        }).toList()..sort((a, b) {
+          int extractSeq(UserModel u) {
+            final id = u.membershipId;
+            if (id == null || id.trim().isEmpty) return 999999;
+            final match = RegExp(r'/(\d+)$').firstMatch(id.trim());
+            return match != null
+                ? (int.tryParse(match.group(1)!) ?? 999999)
+                : 999999;
+          }
+
+          return extractSeq(a).compareTo(extractSeq(b));
+        });
 
     return Column(
       children: [
@@ -1306,6 +1322,25 @@ class _SuperAdminDashboardState extends State<SuperAdminDashboard> {
                     final user = filteredUsers[index];
                     final isExpanded = _expandedUserUid == user.uid;
 
+                    if (user.profileImageId != null &&
+                        user.profileImageId!.isNotEmpty &&
+                        !adminProvider.userImages.containsKey(user.uid)) {
+                      adminProvider.fetchUserImage(
+                        user.profileImageId!,
+                        user.uid,
+                      );
+                    }
+                    final imgBase64 = adminProvider.userImages[user.uid];
+                    ImageProvider? imageProvider;
+                    if (user.profileImageId != null &&
+                        user.profileImageId!.startsWith('http')) {
+                      imageProvider = NetworkImage(user.profileImageId!);
+                    } else if (imgBase64 != null && imgBase64.isNotEmpty) {
+                      try {
+                        imageProvider = MemoryImage(base64Decode(imgBase64));
+                      } catch (_) {}
+                    }
+
                     return Container(
                       margin: const EdgeInsets.only(bottom: AppSpacing.md),
                       decoration: BoxDecoration(
@@ -1331,15 +1366,18 @@ class _SuperAdminDashboardState extends State<SuperAdminDashboard> {
                               radius: 24,
                               backgroundColor: AppColors.brandPrimary
                                   .withValues(alpha: 0.1),
-                              child: Text(
-                                user.name.isNotEmpty
-                                    ? user.name[0].toUpperCase()
-                                    : '?',
-                                style: const TextStyle(
-                                  color: AppColors.brandPrimary,
-                                  fontWeight: FontWeight.bold,
-                                ),
-                              ),
+                              backgroundImage: imageProvider,
+                              child: imageProvider == null
+                                  ? Text(
+                                      user.name.isNotEmpty
+                                          ? user.name[0].toUpperCase()
+                                          : '?',
+                                      style: const TextStyle(
+                                        color: AppColors.brandPrimary,
+                                        fontWeight: FontWeight.bold,
+                                      ),
+                                    )
+                                  : null,
                             ),
                             title: Row(
                               children: [
@@ -1371,10 +1409,8 @@ class _SuperAdminDashboardState extends State<SuperAdminDashboard> {
                                     size: 20,
                                   ),
                                   tooltip: 'Edit Member',
-                                  onPressed: () => _showEditUserDialog(
-                                    context,
-                                    user,
-                                  ),
+                                  onPressed: () =>
+                                      _showEditUserDialog(context, user),
                                 ),
                                 IconButton(
                                   icon: const Icon(
@@ -1491,10 +1527,8 @@ class _SuperAdminDashboardState extends State<SuperAdminDashboard> {
                                               AppColors.brandPrimary,
                                           foregroundColor: Colors.white,
                                         ),
-                                        onPressed: () => _showEditUserDialog(
-                                          context,
-                                          user,
-                                        ),
+                                        onPressed: () =>
+                                            _showEditUserDialog(context, user),
                                         icon: const Icon(
                                           Icons.edit_outlined,
                                           size: 16,
@@ -1758,10 +1792,7 @@ class _SuperAdminDashboardState extends State<SuperAdminDashboard> {
     );
   }
 
-  Future<void> _showEditUserDialog(
-    BuildContext context,
-    UserModel user,
-  ) async {
+  Future<void> _showEditUserDialog(BuildContext context, UserModel user) async {
     final updated = await EditMemberDialog.show(context, user);
     if (updated == true && mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -1849,7 +1880,8 @@ class _SuperAdminDashboardState extends State<SuperAdminDashboard> {
 
     final filteredPayments = allPayments.where((p) {
       final q = _paymentSearchQuery.trim().toLowerCase();
-      final matchesQuery = q.isEmpty ||
+      final matchesQuery =
+          q.isEmpty ||
           (p.userName ?? '').toLowerCase().contains(q) ||
           (p.userPhone ?? '').contains(q) ||
           (p.membershipId ?? '').toLowerCase().contains(q) ||
@@ -1858,10 +1890,12 @@ class _SuperAdminDashboardState extends State<SuperAdminDashboard> {
           (p.receiptNumber ?? '').toLowerCase().contains(q) ||
           (p.zone ?? '').toLowerCase().contains(q);
 
-      final matchesStatus = _paymentStatusFilter == 'All Statuses' ||
+      final matchesStatus =
+          _paymentStatusFilter == 'All Statuses' ||
           p.status.toUpperCase() == _paymentStatusFilter.toUpperCase();
 
-      final matchesZone = _paymentZoneFilter == 'All Zones' ||
+      final matchesZone =
+          _paymentZoneFilter == 'All Zones' ||
           CommitteeHelper.matchesZone(p.zone, _paymentZoneFilter);
 
       return matchesQuery && matchesStatus && matchesZone;
@@ -1879,9 +1913,11 @@ class _SuperAdminDashboardState extends State<SuperAdminDashboard> {
         .where((p) => p.status.toUpperCase() == 'INITIATED')
         .length;
     final failedCount = allPayments
-        .where((p) =>
-            p.status.toUpperCase() == 'FAILED' ||
-            p.status.toUpperCase() == 'CANCELLED')
+        .where(
+          (p) =>
+              p.status.toUpperCase() == 'FAILED' ||
+              p.status.toUpperCase() == 'CANCELLED',
+        )
         .length;
 
     // Available Zones
@@ -1923,27 +1959,33 @@ class _SuperAdminDashboardState extends State<SuperAdminDashboard> {
               // Title Row
               Row(
                 mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                crossAxisAlignment: CrossAxisAlignment.center,
                 children: [
-                  Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        'Member Payment Transactions (${filteredPayments.length})',
-                        style: const TextStyle(
-                          fontSize: 18,
-                          fontWeight: FontWeight.bold,
-                          color: AppColors.brandSecondary,
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Member Payment Transactions (${filteredPayments.length})',
+                          style: const TextStyle(
+                            fontSize: 18,
+                            fontWeight: FontWeight.bold,
+                            color: AppColors.brandSecondary,
+                          ),
                         ),
-                      ),
-                      const SizedBox(height: 2),
-                      const Text(
-                        'Audit log of membership fees, order IDs, and payment verification records.',
-                        style: TextStyle(color: Colors.grey, fontSize: 12),
-                      ),
-                    ],
+                        const SizedBox(height: 2),
+                        const Text(
+                          'Audit log of membership fees, order IDs, and payment verification records.',
+                          style: TextStyle(color: Colors.grey, fontSize: 12),
+                        ),
+                      ],
+                    ),
                   ),
+                  const SizedBox(width: 12),
                   Wrap(
                     spacing: 8,
+                    runSpacing: 8,
+                    crossAxisAlignment: WrapCrossAlignment.center,
                     children: [
                       IconButton(
                         tooltip: 'Refresh Transactions',
@@ -1951,6 +1993,30 @@ class _SuperAdminDashboardState extends State<SuperAdminDashboard> {
                         onPressed: () => context
                             .read<PaymentProvider>()
                             .fetchAllTransactions(),
+                      ),
+                      ElevatedButton.icon(
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: AppColors.brandPrimary,
+                          foregroundColor: Colors.white,
+                          elevation: 0,
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 14,
+                            vertical: 10,
+                          ),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: AppRadius.borderMd,
+                          ),
+                        ),
+                        onPressed: () =>
+                            _showQrAndScheduleModal(context, paymentProv),
+                        icon: const Icon(Icons.qr_code_2, size: 18),
+                        label: const Text(
+                          'QR & Schedule',
+                          style: TextStyle(
+                            fontWeight: FontWeight.bold,
+                            fontSize: 13,
+                          ),
+                        ),
                       ),
                       ElevatedButton.icon(
                         style: ElevatedButton.styleFrom(
@@ -1973,10 +2039,10 @@ class _SuperAdminDashboardState extends State<SuperAdminDashboard> {
                                 try {
                                   final res =
                                       await ExcelExportService.exportPayments(
-                                    payments: filteredPayments,
-                                    zone: selectedZone,
-                                    statusFilter: _paymentStatusFilter,
-                                  );
+                                        payments: filteredPayments,
+                                        zone: selectedZone,
+                                        statusFilter: _paymentStatusFilter,
+                                      );
                                   if (mounted && res != null) {
                                     messenger.showSnackBar(
                                       SnackBar(
@@ -2011,8 +2077,10 @@ class _SuperAdminDashboardState extends State<SuperAdminDashboard> {
                                   color: Colors.white,
                                 ),
                               )
-                            : const Icon(Icons.file_download_outlined,
-                                size: 18),
+                            : const Icon(
+                                Icons.file_download_outlined,
+                                size: 18,
+                              ),
                         label: const Text(
                           'Export Excel',
                           style: TextStyle(
@@ -2122,10 +2190,7 @@ class _SuperAdminDashboardState extends State<SuperAdminDashboard> {
                           }
                         },
                         items: availableZones.map((z) {
-                          return DropdownMenuItem(
-                            value: z,
-                            child: Text(z),
-                          );
+                          return DropdownMenuItem(value: z, child: Text(z));
                         }).toList(),
                       ),
                     ),
@@ -2159,20 +2224,16 @@ class _SuperAdminDashboardState extends State<SuperAdminDashboard> {
                             child: Text('All Statuses'),
                           ),
                           DropdownMenuItem(
+                            value: 'APPROVED',
+                            child: Text('APPROVED'),
+                          ),
+                          DropdownMenuItem(
+                            value: 'REJECTED',
+                            child: Text('REJECTED'),
+                          ),
+                          DropdownMenuItem(
                             value: 'SUCCESS',
                             child: Text('SUCCESS'),
-                          ),
-                          DropdownMenuItem(
-                            value: 'INITIATED',
-                            child: Text('INITIATED'),
-                          ),
-                          DropdownMenuItem(
-                            value: 'FAILED',
-                            child: Text('FAILED'),
-                          ),
-                          DropdownMenuItem(
-                            value: 'CANCELLED',
-                            child: Text('CANCELLED'),
                           ),
                         ],
                       ),
@@ -2193,239 +2254,236 @@ class _SuperAdminDashboardState extends State<SuperAdminDashboard> {
                   ),
                 )
               : filteredPayments.isEmpty
-                  ? Center(
-                      child: Column(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          Icon(
-                            Icons.receipt_long_outlined,
-                            size: 48,
-                            color: Colors.grey.shade400,
-                          ),
-                          const SizedBox(height: 12),
-                          const Text(
-                            'No payment transactions found matching criteria.',
-                            style: TextStyle(color: Colors.grey, fontSize: 14),
+              ? Center(
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Icon(
+                        Icons.receipt_long_outlined,
+                        size: 48,
+                        color: Colors.grey.shade400,
+                      ),
+                      const SizedBox(height: 12),
+                      const Text(
+                        'No payment transactions found matching criteria.',
+                        style: TextStyle(color: Colors.grey, fontSize: 14),
+                      ),
+                    ],
+                  ),
+                )
+              : ListView.builder(
+                  padding: const EdgeInsets.all(AppSpacing.md),
+                  itemCount: filteredPayments.length,
+                  itemBuilder: (context, index) {
+                    final p = filteredPayments[index];
+                    final statusUpper = p.status.toUpperCase();
+                    final isSuccess =
+                        statusUpper == 'SUCCESS' ||
+                        statusUpper == 'VERIFIED' ||
+                        statusUpper == 'APPROVED';
+                    final isPending =
+                        statusUpper == 'INITIATED' ||
+                        statusUpper == 'SUBMITTED';
+                    final statusColor = isSuccess
+                        ? Colors.green
+                        : isPending
+                        ? Colors.orange
+                        : Colors.red;
+
+                    final dateStr = p.paidAt != null
+                        ? DateFormat('dd MMM yyyy, hh:mm a').format(p.paidAt!)
+                        : '-';
+
+                    return Container(
+                      margin: const EdgeInsets.only(bottom: 10),
+                      decoration: BoxDecoration(
+                        color: Colors.white,
+                        borderRadius: AppRadius.borderMd,
+                        border: Border.all(
+                          color: isSuccess
+                              ? Colors.grey.shade200
+                              : statusColor.withValues(alpha: 0.3),
+                        ),
+                        boxShadow: [
+                          BoxShadow(
+                            color: Colors.black.withValues(alpha: 0.02),
+                            blurRadius: 4,
+                            offset: const Offset(0, 2),
                           ),
                         ],
                       ),
-                    )
-                  : ListView.builder(
-                      padding: const EdgeInsets.all(AppSpacing.md),
-                      itemCount: filteredPayments.length,
-                      itemBuilder: (context, index) {
-                        final p = filteredPayments[index];
-                        final isSuccess = p.status.toUpperCase() == 'SUCCESS';
-                        final isPending = p.status.toUpperCase() == 'INITIATED';
-                        final statusColor = isSuccess
-                            ? Colors.green
-                            : isPending
-                                ? Colors.orange
-                                : Colors.red;
-
-                        final dateStr = p.paidAt != null
-                            ? DateFormat('dd MMM yyyy, hh:mm a')
-                                .format(p.paidAt!)
-                            : '-';
-
-                        return Container(
-                          margin: const EdgeInsets.only(bottom: 10),
-                          decoration: BoxDecoration(
-                            color: Colors.white,
-                            borderRadius: AppRadius.borderMd,
-                            border: Border.all(
-                              color: isSuccess
-                                  ? Colors.grey.shade200
-                                  : statusColor.withValues(alpha: 0.3),
-                            ),
-                            boxShadow: [
-                              BoxShadow(
-                                color: Colors.black.withValues(alpha: 0.02),
-                                blurRadius: 4,
-                                offset: const Offset(0, 2),
+                      child: InkWell(
+                        borderRadius: AppRadius.borderMd,
+                        onTap: () => _showPaymentDetailsModal(context, p),
+                        child: Padding(
+                          padding: const EdgeInsets.all(14),
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.center,
+                            children: [
+                              // Status Indicator / Icon
+                              Container(
+                                width: 44,
+                                height: 44,
+                                decoration: BoxDecoration(
+                                  color: statusColor.withValues(alpha: 0.1),
+                                  shape: BoxShape.circle,
+                                ),
+                                child: Icon(
+                                  isSuccess
+                                      ? Icons.check
+                                      : isPending
+                                      ? Icons.hourglass_top
+                                      : Icons.close,
+                                  color: statusColor,
+                                  size: 22,
+                                ),
                               ),
-                            ],
-                          ),
-                          child: InkWell(
-                            borderRadius: AppRadius.borderMd,
-                            onTap: () => _showPaymentDetailsModal(context, p),
-                            child: Padding(
-                              padding: const EdgeInsets.all(14),
-                              child: Row(
-                                crossAxisAlignment: CrossAxisAlignment.center,
-                                children: [
-                                  // Status Indicator / Icon
-                                  Container(
-                                    width: 44,
-                                    height: 44,
-                                    decoration: BoxDecoration(
-                                      color: statusColor.withValues(alpha: 0.1),
-                                      shape: BoxShape.circle,
-                                    ),
-                                    child: Icon(
-                                      isSuccess
-                                          ? Icons.check
-                                          : isPending
-                                              ? Icons.hourglass_top
-                                              : Icons.close,
-                                      color: statusColor,
-                                      size: 22,
-                                    ),
-                                  ),
-                                  const SizedBox(width: 14),
+                              const SizedBox(width: 14),
 
-                                  // Member & Order info
-                                  Expanded(
-                                    child: Column(
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.start,
+                              // Member & Order info
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Row(
                                       children: [
-                                        Row(
-                                          children: [
-                                            Flexible(
-                                              child: Text(
-                                                p.userName ?? 'Unknown Member',
-                                                style: const TextStyle(
-                                                  fontWeight: FontWeight.bold,
-                                                  fontSize: 15,
-                                                  color:
-                                                      AppColors.brandSecondary,
-                                                ),
-                                                overflow: TextOverflow.ellipsis,
-                                              ),
+                                        Flexible(
+                                          child: Text(
+                                            p.userName ?? 'Unknown Member',
+                                            style: const TextStyle(
+                                              fontWeight: FontWeight.bold,
+                                              fontSize: 15,
+                                              color: AppColors.brandSecondary,
                                             ),
-                                            if (p.membershipId != null &&
-                                                p.membershipId!.isNotEmpty) ...[
-                                              const SizedBox(width: 8),
-                                              Container(
-                                                padding:
-                                                    const EdgeInsets.symmetric(
-                                                  horizontal: 6,
-                                                  vertical: 2,
-                                                ),
-                                                decoration: BoxDecoration(
-                                                  color: AppColors.brandPrimary
-                                                      .withValues(alpha: 0.08),
-                                                  borderRadius:
-                                                      BorderRadius.circular(4),
-                                                ),
-                                                child: Text(
-                                                  p.membershipId!,
-                                                  style: const TextStyle(
-                                                    fontSize: 11,
-                                                    fontWeight: FontWeight.w600,
-                                                    color:
-                                                        AppColors.brandPrimary,
-                                                  ),
-                                                ),
-                                              ),
-                                            ],
-                                            if (p.zone != null &&
-                                                p.zone!.isNotEmpty) ...[
-                                              const SizedBox(width: 6),
-                                              Container(
-                                                padding:
-                                                    const EdgeInsets.symmetric(
-                                                  horizontal: 6,
-                                                  vertical: 2,
-                                                ),
-                                                decoration: BoxDecoration(
-                                                  color: Colors.grey.shade100,
-                                                  borderRadius:
-                                                      BorderRadius.circular(4),
-                                                ),
-                                                child: Text(
-                                                  p.zone!,
-                                                  style: TextStyle(
-                                                    fontSize: 10,
-                                                    color: Colors.grey.shade700,
-                                                  ),
-                                                ),
-                                              ),
-                                            ],
-                                          ],
-                                        ),
-                                        const SizedBox(height: 4),
-                                        Text(
-                                          'Receipt: ${p.receiptNumber ?? p.paymentId} • Order: ${p.orderId}',
-                                          style: TextStyle(
-                                            color: Colors.grey.shade600,
-                                            fontSize: 12,
+                                            overflow: TextOverflow.ellipsis,
                                           ),
                                         ),
-                                        const SizedBox(height: 2),
-                                        Row(
-                                          children: [
-                                            Text(
-                                              dateStr,
-                                              style: TextStyle(
-                                                color: Colors.grey.shade500,
+                                        if (p.membershipId != null &&
+                                            p.membershipId!.isNotEmpty) ...[
+                                          const SizedBox(width: 8),
+                                          Container(
+                                            padding: const EdgeInsets.symmetric(
+                                              horizontal: 6,
+                                              vertical: 2,
+                                            ),
+                                            decoration: BoxDecoration(
+                                              color: AppColors.brandPrimary
+                                                  .withValues(alpha: 0.08),
+                                              borderRadius:
+                                                  BorderRadius.circular(4),
+                                            ),
+                                            child: Text(
+                                              p.membershipId!,
+                                              style: const TextStyle(
                                                 fontSize: 11,
+                                                fontWeight: FontWeight.w600,
+                                                color: AppColors.brandPrimary,
                                               ),
                                             ),
-                                            if (p.paymentMethod != null &&
-                                                p.paymentMethod!
-                                                    .isNotEmpty) ...[
-                                              Text(
-                                                ' • ${p.paymentMethod!.toUpperCase()}',
-                                                style: TextStyle(
-                                                  color: Colors.grey.shade600,
-                                                  fontSize: 11,
-                                                  fontWeight: FontWeight.w500,
-                                                ),
+                                          ),
+                                        ],
+                                        if (p.zone != null &&
+                                            p.zone!.isNotEmpty) ...[
+                                          const SizedBox(width: 6),
+                                          Container(
+                                            padding: const EdgeInsets.symmetric(
+                                              horizontal: 6,
+                                              vertical: 2,
+                                            ),
+                                            decoration: BoxDecoration(
+                                              color: Colors.grey.shade100,
+                                              borderRadius:
+                                                  BorderRadius.circular(4),
+                                            ),
+                                            child: Text(
+                                              p.zone!,
+                                              style: TextStyle(
+                                                fontSize: 10,
+                                                color: Colors.grey.shade700,
                                               ),
-                                            ],
-                                          ],
-                                        ),
+                                            ),
+                                          ),
+                                        ],
                                       ],
                                     ),
-                                  ),
-                                  const SizedBox(width: 12),
-
-                                  // Amount & Status Chip
-                                  Column(
-                                    crossAxisAlignment: CrossAxisAlignment.end,
-                                    children: [
-                                      Text(
-                                        currencyFmt.format(p.amount),
-                                        style: TextStyle(
-                                          fontWeight: FontWeight.bold,
-                                          fontSize: 16,
-                                          color: isSuccess
-                                              ? AppColors.brandSecondary
-                                              : Colors.grey.shade700,
-                                        ),
+                                    const SizedBox(height: 4),
+                                    Text(
+                                      'Receipt: ${p.receiptNumber ?? p.paymentId} • Order: ${p.orderId}',
+                                      style: TextStyle(
+                                        color: Colors.grey.shade600,
+                                        fontSize: 12,
                                       ),
-                                      const SizedBox(height: 4),
-                                      Container(
-                                        padding: const EdgeInsets.symmetric(
-                                          horizontal: 8,
-                                          vertical: 3,
-                                        ),
-                                        decoration: BoxDecoration(
-                                          color: statusColor
-                                              .withValues(alpha: 0.1),
-                                          borderRadius:
-                                              BorderRadius.circular(12),
-                                        ),
-                                        child: Text(
-                                          p.status.toUpperCase(),
+                                    ),
+                                    const SizedBox(height: 2),
+                                    Row(
+                                      children: [
+                                        Text(
+                                          dateStr,
                                           style: TextStyle(
-                                            color: statusColor,
-                                            fontSize: 10,
-                                            fontWeight: FontWeight.bold,
+                                            color: Colors.grey.shade500,
+                                            fontSize: 11,
                                           ),
                                         ),
+                                        if (p.paymentMethod != null &&
+                                            p.paymentMethod!.isNotEmpty) ...[
+                                          Text(
+                                            ' • ${p.paymentMethod!.toUpperCase()}',
+                                            style: TextStyle(
+                                              color: Colors.grey.shade600,
+                                              fontSize: 11,
+                                              fontWeight: FontWeight.w500,
+                                            ),
+                                          ),
+                                        ],
+                                      ],
+                                    ),
+                                  ],
+                                ),
+                              ),
+                              const SizedBox(width: 12),
+
+                              // Amount & Status Chip
+                              Column(
+                                crossAxisAlignment: CrossAxisAlignment.end,
+                                children: [
+                                  Text(
+                                    currencyFmt.format(p.amount),
+                                    style: TextStyle(
+                                      fontWeight: FontWeight.bold,
+                                      fontSize: 16,
+                                      color: isSuccess
+                                          ? AppColors.brandSecondary
+                                          : Colors.grey.shade700,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 4),
+                                  Container(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 8,
+                                      vertical: 3,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: statusColor.withValues(alpha: 0.1),
+                                      borderRadius: BorderRadius.circular(12),
+                                    ),
+                                    child: Text(
+                                      p.status.toUpperCase(),
+                                      style: TextStyle(
+                                        color: statusColor,
+                                        fontSize: 10,
+                                        fontWeight: FontWeight.bold,
                                       ),
-                                    ],
+                                    ),
                                   ),
                                 ],
                               ),
-                            ),
+                            ],
                           ),
-                        );
-                      },
-                    ),
+                        ),
+                      ),
+                    );
+                  },
+                ),
         ),
       ],
     );
@@ -2477,7 +2535,9 @@ class _SuperAdminDashboardState extends State<SuperAdminDashboard> {
   }
 
   void _showPaymentDetailsModal(
-      BuildContext context, PaymentTransactionModel p) {
+    BuildContext context,
+    PaymentTransactionModel p,
+  ) {
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
@@ -2508,8 +2568,10 @@ class _SuperAdminDashboardState extends State<SuperAdminDashboard> {
                 ),
               ),
               Padding(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 20,
+                  vertical: 10,
+                ),
                 child: Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
@@ -2535,45 +2597,485 @@ class _SuperAdminDashboardState extends State<SuperAdminDashboard> {
                   children: [
                     _buildPaymentDetailRow('Member Name', p.userName ?? '-'),
                     _buildPaymentDetailRow(
-                        'Membership ID', p.membershipId ?? '-'),
-                    _buildPaymentDetailRow(
-                        'Phone Number', p.userPhone ?? '-'),
+                      'Membership ID',
+                      p.membershipId ?? '-',
+                    ),
+                    _buildPaymentDetailRow('Phone Number', p.userPhone ?? '-'),
                     _buildPaymentDetailRow('Email', p.userEmail ?? '-'),
                     _buildPaymentDetailRow('Zone', p.zone ?? '-'),
-                    _buildPaymentDetailRow(
-                        'Designation', p.designation ?? '-'),
-                    _buildPaymentDetailRow(
-                        'Institution', p.institution ?? '-'),
+                    _buildPaymentDetailRow('Designation', p.designation ?? '-'),
+                    _buildPaymentDetailRow('Institution', p.institution ?? '-'),
                     const Divider(height: 24),
-                    _buildPaymentDetailRow('Amount',
-                        '₹${p.amount.toStringAsFixed(2)} (${p.currency})'),
+                    _buildPaymentDetailRow(
+                      'Amount',
+                      '₹${p.amount.toStringAsFixed(2)} (${p.currency})',
+                    ),
                     _buildPaymentDetailRow('Status', p.status.toUpperCase()),
                     _buildPaymentDetailRow('Payment ID', p.paymentId),
                     _buildPaymentDetailRow('Order ID', p.orderId),
                     _buildPaymentDetailRow(
-                        'Receipt Number', p.receiptNumber ?? '-'),
+                      'Receipt Number',
+                      p.receiptNumber ?? '-',
+                    ),
                     _buildPaymentDetailRow(
-                        'Payment Method', p.paymentMethod?.toUpperCase() ?? '-'),
+                      'Payment Method',
+                      p.paymentMethod?.toUpperCase() ?? '-',
+                    ),
                     _buildPaymentDetailRow(
-                        'Purpose', p.purposeLabel ?? p.purpose),
+                      'Purpose',
+                      p.purposeLabel ?? p.purpose,
+                    ),
                     _buildPaymentDetailRow(
-                        'Financial Year', p.financialYear ?? '-'),
+                      'Financial Year',
+                      p.financialYear ?? '-',
+                    ),
+                    _buildPaymentDetailRow(
+                      'Payment Year',
+                      p.paymentYear ?? '-',
+                    ),
+                    if (p.transactionRef != null &&
+                        p.transactionRef!.isNotEmpty)
+                      _buildPaymentDetailRow(
+                        'Transaction Ref',
+                        p.transactionRef!,
+                      ),
+                    if (p.rejectionReason != null &&
+                        p.rejectionReason!.isNotEmpty)
+                      _buildPaymentDetailRow(
+                        'Rejection Reason',
+                        p.rejectionReason!,
+                      ),
                     _buildPaymentDetailRow('Platform', p.platform ?? '-'),
                     if (p.paidAt != null)
                       _buildPaymentDetailRow(
-                          'Paid At',
-                          DateFormat('dd MMM yyyy, hh:mm a')
-                              .format(p.paidAt!)),
+                        'Paid At',
+                        DateFormat('dd MMM yyyy, hh:mm a').format(p.paidAt!),
+                      ),
                     if (p.verifiedAt != null)
                       _buildPaymentDetailRow(
-                          'Verified At',
-                          DateFormat('dd MMM yyyy, hh:mm a')
-                              .format(p.verifiedAt!)),
+                        'Verified At',
+                        DateFormat(
+                          'dd MMM yyyy, hh:mm a',
+                        ).format(p.verifiedAt!),
+                      ),
+                    if (p.screenshotUrl != null &&
+                        p.screenshotUrl!.isNotEmpty) ...[
+                      const Divider(height: 24),
+                      const Text(
+                        'Payment Screenshot Proof',
+                        style: TextStyle(
+                          fontWeight: FontWeight.bold,
+                          fontSize: 14,
+                          color: AppColors.brandSecondary,
+                        ),
+                      ),
+                      const SizedBox(height: 10),
+                      ClipRRect(
+                        borderRadius: AppRadius.borderMd,
+                        child: Image.network(
+                          p.screenshotUrl!,
+                          height: 260,
+                          fit: BoxFit.contain,
+                          errorBuilder: (_, __, ___) => const Padding(
+                            padding: EdgeInsets.all(16),
+                            child: Text('Failed to load screenshot image.'),
+                          ),
+                        ),
+                      ),
+                    ],
+                    if (p.paymentMethod == 'QR_UPI' &&
+                        p.userId != null &&
+                        p.userId!.isNotEmpty &&
+                        p.status.toUpperCase() != 'REJECTED') ...[
+                      const SizedBox(height: 16),
+                      SizedBox(
+                        width: double.infinity,
+                        child: OutlinedButton.icon(
+                          style: OutlinedButton.styleFrom(
+                            side: const BorderSide(color: Colors.red),
+                            padding: const EdgeInsets.symmetric(vertical: 14),
+                          ),
+                          onPressed: () async {
+                            final reasonCtrl = TextEditingController();
+                            final confirm = await showDialog<bool>(
+                              context: context,
+                              builder: (dCtx) => AlertDialog(
+                                title: const Text('Revoke Payment Approval'),
+                                content: TextField(
+                                  controller: reasonCtrl,
+                                  decoration: const InputDecoration(
+                                    labelText: 'Reason for Revoking',
+                                    hintText:
+                                        'e.g. Invalid or unclear screenshot',
+                                  ),
+                                ),
+                                actions: [
+                                  TextButton(
+                                    onPressed: () =>
+                                        Navigator.pop(dCtx, false),
+                                    child: const Text('Cancel'),
+                                  ),
+                                  ElevatedButton(
+                                    style: ElevatedButton.styleFrom(
+                                      backgroundColor: Colors.red,
+                                    ),
+                                    onPressed: () =>
+                                        Navigator.pop(dCtx, true),
+                                    child: const Text(
+                                      'Revoke',
+                                      style: TextStyle(color: Colors.white),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            );
+                            if (confirm == true && context.mounted) {
+                              await context
+                                  .read<PaymentProvider>()
+                                  .reviewManualPayment(
+                                    paymentId: p.paymentId,
+                                    userId: p.userId!,
+                                    paymentYear:
+                                        p.paymentYear ??
+                                        p.financialYear ??
+                                        '',
+                                    newStatus: 'REJECTED',
+                                    rejectionReason: reasonCtrl.text.trim(),
+                                    reviewedBy: 'Super Admin',
+                                  );
+                              if (ctx.mounted) Navigator.pop(ctx);
+                            }
+                          },
+                          icon: const Icon(Icons.block, color: Colors.red),
+                          label: const Text(
+                            'Revoke Payment',
+                            style: TextStyle(
+                              color: Colors.red,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
                   ],
                 ),
               ),
             ],
           ),
+        );
+      },
+    );
+  }
+
+  Future<void> _showQrAndScheduleModal(
+    BuildContext context,
+    PaymentProvider paymentProv,
+  ) async {
+    final config = paymentProv.config;
+    final yearCtrl = TextEditingController(text: config.currentPaymentYear);
+    final amountCtrl = TextEditingController(
+      text: config.annualMembershipAmount.toStringAsFixed(0),
+    );
+    final warningDateCtrl = TextEditingController(
+      text: config.paymentWarningStartDate ?? '',
+    );
+    final deadlineDateCtrl = TextEditingController(
+      text: config.paymentDeadlineDate ?? '',
+    );
+    final upiCtrl = TextEditingController();
+    final accountCtrl = TextEditingController();
+    final instructionsCtrl = TextEditingController();
+
+    bool gateEnabled = config.isPaymentGateEnabled;
+    Uint8List? pickedQrBytes;
+    String? existingQrUrl;
+    bool initializedQr = false;
+    bool isSaving = false;
+
+    await showDialog(
+      context: context,
+      builder: (ctx) {
+        return StreamBuilder<PaymentQrConfigModel?>(
+          stream: paymentProv.watchActiveQrConfig(),
+          builder: (context, snapshot) {
+            if (!initializedQr && snapshot.hasData && snapshot.data != null) {
+              final qr = snapshot.data!;
+              existingQrUrl = qr.qrImageUrl;
+              if (upiCtrl.text.isEmpty) upiCtrl.text = qr.upiId;
+              if (qr.accountName.isNotEmpty) accountCtrl.text = qr.accountName;
+              if (qr.instructions.isNotEmpty) {
+                instructionsCtrl.text = qr.instructions;
+              }
+              initializedQr = true;
+            }
+
+            return StatefulBuilder(
+              builder: (context, setModalState) {
+                return AlertDialog(
+                  title: const Text('QR Code & Yearly Schedule'),
+                  content: SizedBox(
+                    width: 460,
+                    child: SingleChildScrollView(
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          SwitchListTile(
+                            contentPadding: EdgeInsets.zero,
+                            title: const Text('Enable Yearly Payment Gate'),
+                            subtitle: const Text(
+                              'Show warning / block screens to unpaid members',
+                            ),
+                            value: gateEnabled,
+                            onChanged: (v) =>
+                                setModalState(() => gateEnabled = v),
+                          ),
+                          const SizedBox(height: 8),
+                          Row(
+                            children: [
+                              Expanded(
+                                child: TextField(
+                                  controller: yearCtrl,
+                                  decoration: const InputDecoration(
+                                    labelText: 'Active Payment Year',
+                                    hintText: 'e.g. 2026',
+                                    border: OutlineInputBorder(),
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: TextField(
+                                  controller: amountCtrl,
+                                  keyboardType: TextInputType.number,
+                                  decoration: const InputDecoration(
+                                    labelText: 'Annual Fee (₹)',
+                                    border: OutlineInputBorder(),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 10),
+                          Row(
+                            children: [
+                              Expanded(
+                                child: TextField(
+                                  controller: warningDateCtrl,
+                                  readOnly: true,
+                                  decoration: const InputDecoration(
+                                    labelText: 'Warning Start Date',
+                                    hintText: 'yyyy-MM-dd',
+                                    border: OutlineInputBorder(),
+                                  ),
+                                  onTap: () async {
+                                    final picked = await showDatePicker(
+                                      context: context,
+                                      initialDate:
+                                          DateTime.tryParse(
+                                            warningDateCtrl.text,
+                                          ) ??
+                                          DateTime.now(),
+                                      firstDate: DateTime(2024),
+                                      lastDate: DateTime(2035),
+                                    );
+                                    if (picked != null) {
+                                      setModalState(() {
+                                        warningDateCtrl.text = DateFormat(
+                                          'yyyy-MM-dd',
+                                        ).format(picked);
+                                      });
+                                    }
+                                  },
+                                ),
+                              ),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: TextField(
+                                  controller: deadlineDateCtrl,
+                                  readOnly: true,
+                                  decoration: const InputDecoration(
+                                    labelText: 'Block / Deadline Date',
+                                    hintText: 'yyyy-MM-dd',
+                                    border: OutlineInputBorder(),
+                                  ),
+                                  onTap: () async {
+                                    final picked = await showDatePicker(
+                                      context: context,
+                                      initialDate:
+                                          DateTime.tryParse(
+                                            deadlineDateCtrl.text,
+                                          ) ??
+                                          DateTime.now().add(
+                                            const Duration(days: 30),
+                                          ),
+                                      firstDate: DateTime(2024),
+                                      lastDate: DateTime(2035),
+                                    );
+                                    if (picked != null) {
+                                      setModalState(() {
+                                        deadlineDateCtrl.text = DateFormat(
+                                          'yyyy-MM-dd',
+                                        ).format(picked);
+                                      });
+                                    }
+                                  },
+                                ),
+                              ),
+                            ],
+                          ),
+                          const Divider(height: 24),
+                          const Text(
+                            'QR Code & UPI Details (PAYMENT_QR)',
+                            style: TextStyle(fontWeight: FontWeight.bold),
+                          ),
+                          const SizedBox(height: 8),
+                          if (pickedQrBytes != null)
+                            Image.memory(pickedQrBytes!, height: 140)
+                          else if (existingQrUrl != null &&
+                              existingQrUrl!.isNotEmpty)
+                            Image.network(existingQrUrl!, height: 140),
+                          const SizedBox(height: 8),
+                          OutlinedButton.icon(
+                            onPressed: () async {
+                              final picker = ImagePicker();
+                              final xfile = await picker.pickImage(
+                                source: ImageSource.gallery,
+                                imageQuality: 90,
+                              );
+                              if (xfile != null) {
+                                final bytes = await xfile.readAsBytes();
+                                setModalState(() => pickedQrBytes = bytes);
+                              }
+                            },
+                            icon: const Icon(Icons.upload),
+                            label: const Text('Upload / Change QR Image'),
+                          ),
+                          const SizedBox(height: 10),
+                          TextField(
+                            controller: upiCtrl,
+                            decoration: const InputDecoration(
+                              labelText: 'UPI ID',
+                              hintText: 'e.g. kgra@sbi',
+                              border: OutlineInputBorder(),
+                            ),
+                          ),
+                          const SizedBox(height: 10),
+                          TextField(
+                            controller: accountCtrl,
+                            decoration: const InputDecoration(
+                              labelText: 'Account / Association Name',
+                              border: OutlineInputBorder(),
+                            ),
+                          ),
+                          const SizedBox(height: 10),
+                          TextField(
+                            controller: instructionsCtrl,
+                            maxLines: 2,
+                            decoration: const InputDecoration(
+                              labelText: 'Payment Instructions',
+                              border: OutlineInputBorder(),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  actions: [
+                    TextButton(
+                      onPressed: isSaving ? null : () => Navigator.pop(ctx),
+                      child: const Text('Cancel'),
+                    ),
+                    ElevatedButton(
+                      onPressed: isSaving
+                          ? null
+                          : () async {
+                              setModalState(() => isSaving = true);
+                              try {
+                                String qrUrl = existingQrUrl ?? '';
+                                if (pickedQrBytes != null) {
+                                  final storage = locator<StorageService>();
+                                  qrUrl = await storage.uploadImage(
+                                    folderName: 'payment_qr',
+                                    docId:
+                                        'active_qr_${DateTime.now().millisecondsSinceEpoch}',
+                                    fileName: 'active_qr.jpg',
+                                    fileBytes: pickedQrBytes!,
+                                  );
+                                }
+
+                                await paymentProv.saveQrConfig(
+                                  PaymentQrConfigModel(
+                                    qrImageUrl: qrUrl,
+                                    upiId: upiCtrl.text.trim(),
+                                    accountName: accountCtrl.text.trim(),
+                                    instructions: instructionsCtrl.text.trim(),
+                                    isActive: true,
+                                    updatedBy: 'Super Admin',
+                                  ),
+                                );
+
+                                final updatedConfig = config.copyWith(
+                                  isPaymentGateEnabled: gateEnabled,
+                                  currentPaymentYear: yearCtrl.text.trim(),
+                                  annualMembershipAmount:
+                                      double.tryParse(amountCtrl.text.trim()) ??
+                                      config.annualMembershipAmount,
+                                  paymentWarningStartDate:
+                                      warningDateCtrl.text.trim().isEmpty
+                                      ? null
+                                      : warningDateCtrl.text.trim(),
+                                  paymentDeadlineDate:
+                                      deadlineDateCtrl.text.trim().isEmpty
+                                      ? null
+                                      : deadlineDateCtrl.text.trim(),
+                                  clearWarningStartDate: warningDateCtrl.text
+                                      .trim()
+                                      .isEmpty,
+                                  clearDeadlineDate: deadlineDateCtrl.text
+                                      .trim()
+                                      .isEmpty,
+                                );
+                                await paymentProv.updateScheduleConfig(
+                                  updatedConfig,
+                                );
+
+                                if (ctx.mounted) {
+                                  Navigator.pop(ctx);
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    const SnackBar(
+                                      content: Text(
+                                        'QR & yearly payment schedule updated!',
+                                      ),
+                                      backgroundColor: Colors.green,
+                                    ),
+                                  );
+                                }
+                              } catch (e) {
+                                setModalState(() => isSaving = false);
+                                if (context.mounted) {
+                                  ScaffoldMessenger.of(context).showSnackBar(
+                                    SnackBar(
+                                      content: Text('Failed to save: $e'),
+                                      backgroundColor: Colors.red,
+                                    ),
+                                  );
+                                }
+                              }
+                            },
+                      child: isSaving
+                          ? const SizedBox(
+                              width: 18,
+                              height: 18,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : const Text('Save'),
+                    ),
+                  ],
+                );
+              },
+            );
+          },
         );
       },
     );
@@ -3076,9 +3578,9 @@ class _SuperAdminDashboardState extends State<SuperAdminDashboard> {
                             try {
                               final res =
                                   await ExcelExportService.exportCommitteeMembers(
-                                members: sortedMembers,
-                                committeeType: 'State Committee',
-                              );
+                                    members: sortedMembers,
+                                    committeeType: 'State Committee',
+                                  );
                               if (mounted && res != null) {
                                 messenger.showSnackBar(
                                   SnackBar(
@@ -3517,12 +4019,12 @@ class _SuperAdminDashboardState extends State<SuperAdminDashboard> {
                         try {
                           final res =
                               await ExcelExportService.exportCommitteeMembers(
-                            members: filtered,
-                            committeeType: isExecutive
-                                ? 'Executive Committee'
-                                : 'Zonal Committee',
-                            zone: isExecutive ? null : _committeeZoneFilter,
-                          );
+                                members: filtered,
+                                committeeType: isExecutive
+                                    ? 'Executive Committee'
+                                    : 'Zonal Committee',
+                                zone: isExecutive ? null : _committeeZoneFilter,
+                              );
                           if (mounted && res != null) {
                             messenger.showSnackBar(
                               SnackBar(

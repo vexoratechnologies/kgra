@@ -6,12 +6,12 @@ import '../../../../core/theme/app_radius.dart';
 import '../../../../core/theme/app_spacing.dart';
 import '../../../../core/theme/app_text_style.dart';
 import '../../../../core/utils/committee_helper.dart';
-import '../../../auth/data/models/user_model.dart';
 import '../providers/admin_provider.dart';
 
 /// AddCommitteeMemberDialog enables admins to search approved members,
-/// inspect their existing committee status, and assign a committee designation
+/// inspect their existing committee status, and assign committee designations
 /// to the State Committee, Executive Committee, or Zonal Committee.
+/// Supports both individual selection and multi-member batch addition ("Select All").
 class AddCommitteeMemberDialog extends StatefulWidget {
   final bool isState;
   final CommitteeType committeeType;
@@ -52,7 +52,7 @@ class AddCommitteeMemberDialog extends StatefulWidget {
 class _AddCommitteeMemberDialogState extends State<AddCommitteeMemberDialog> {
   final TextEditingController _searchController = TextEditingController();
   String _searchQuery = '';
-  UserModel? _selectedUser;
+  final Set<String> _selectedUids = <String>{};
   bool _isSaving = false;
   late String? _selectedZoneFilter;
 
@@ -143,6 +143,9 @@ class _AddCommitteeMemberDialogState extends State<AddCommitteeMemberDialog> {
         break;
     }
 
+    final isAllSelected = filteredUsers.isNotEmpty &&
+        filteredUsers.every((u) => _selectedUids.contains(u.uid));
+
     return Dialog(
       shape: RoundedRectangleBorder(borderRadius: AppRadius.borderLg),
       insetPadding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
@@ -170,14 +173,14 @@ class _AddCommitteeMemberDialogState extends State<AddCommitteeMemberDialog> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          'Add Member to $committeeTitle',
+                          'Add Members to $committeeTitle',
                           style: AppTextStyle.titleLg(
                             color: AppColors.brandSecondary,
                           ).copyWith(fontWeight: FontWeight.bold, fontSize: 18),
                         ),
                         const SizedBox(height: 2),
                         Text(
-                          'Select an approved member to add to $committeeTitle.',
+                          'Select members or use "Select All" to add to $committeeTitle.',
                           style: TextStyle(
                             color: Colors.grey.shade600,
                             fontSize: 12,
@@ -245,8 +248,10 @@ class _AddCommitteeMemberDialogState extends State<AddCommitteeMemberDialog> {
                                 .toList(),
                             onChanged: _isSaving
                                 ? null
-                                : (val) =>
-                                      setState(() => _selectedZoneFilter = val),
+                                : (val) => setState(() {
+                                      _selectedZoneFilter = val;
+                                      _selectedUids.clear();
+                                    }),
                           ),
                         ),
                       ),
@@ -290,6 +295,102 @@ class _AddCommitteeMemberDialogState extends State<AddCommitteeMemberDialog> {
               ),
               const SizedBox(height: AppSpacing.sm),
 
+              // "Select All" bar
+              if (filteredUsers.isNotEmpty) ...[
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                  decoration: BoxDecoration(
+                    color: Colors.grey.shade50,
+                    borderRadius: AppRadius.borderMd,
+                    border: Border.all(color: Colors.grey.shade200),
+                  ),
+                  child: Row(
+                    children: [
+                      Checkbox(
+                        value: isAllSelected,
+                        activeColor: AppColors.brandPrimary,
+                        onChanged: _isSaving
+                            ? null
+                            : (checked) {
+                                setState(() {
+                                  if (checked == true) {
+                                    for (final u in filteredUsers) {
+                                      _selectedUids.add(u.uid);
+                                    }
+                                  } else {
+                                    for (final u in filteredUsers) {
+                                      _selectedUids.remove(u.uid);
+                                    }
+                                  }
+                                });
+                              },
+                      ),
+                      InkWell(
+                        onTap: _isSaving
+                            ? null
+                            : () {
+                                setState(() {
+                                  if (isAllSelected) {
+                                    for (final u in filteredUsers) {
+                                      _selectedUids.remove(u.uid);
+                                    }
+                                  } else {
+                                    for (final u in filteredUsers) {
+                                      _selectedUids.add(u.uid);
+                                    }
+                                  }
+                                });
+                              },
+                        child: Text(
+                          'Select All (${filteredUsers.length} members)',
+                          style: const TextStyle(
+                            fontWeight: FontWeight.w600,
+                            fontSize: 13,
+                          ),
+                        ),
+                      ),
+                      const Spacer(),
+                      if (_selectedUids.isNotEmpty) ...[
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 3,
+                          ),
+                          decoration: BoxDecoration(
+                            color: AppColors.brandPrimary.withValues(alpha: 0.1),
+                            borderRadius: AppRadius.borderSm,
+                          ),
+                          child: Text(
+                            '${_selectedUids.length} selected',
+                            style: const TextStyle(
+                              fontSize: 12,
+                              fontWeight: FontWeight.bold,
+                              color: AppColors.brandPrimary,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        TextButton(
+                          style: TextButton.styleFrom(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 8,
+                              vertical: 4,
+                            ),
+                            minimumSize: Size.zero,
+                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                          ),
+                          onPressed: _isSaving
+                              ? null
+                              : () => setState(() => _selectedUids.clear()),
+                          child: const Text('Clear', style: TextStyle(fontSize: 12)),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+                const SizedBox(height: AppSpacing.xs),
+              ],
+
               // List of Approved Users
               Expanded(
                 child: filteredUsers.isEmpty
@@ -306,7 +407,7 @@ class _AddCommitteeMemberDialogState extends State<AddCommitteeMemberDialog> {
                         separatorBuilder: (_, __) => const Divider(height: 1),
                         itemBuilder: (context, index) {
                           final user = filteredUsers[index];
-                          final isSelected = _selectedUser?.uid == user.uid;
+                          final isSelected = _selectedUids.contains(user.uid);
 
                           // Check committee membership
                           final isAlreadyInCommittee =
@@ -340,13 +441,19 @@ class _AddCommitteeMemberDialogState extends State<AddCommitteeMemberDialog> {
                             } catch (_) {}
                           }
 
-                          void onSelect() {
+                          void onToggle() {
                             if (_isSaving) return;
-                            setState(() => _selectedUser = user);
+                            setState(() {
+                              if (_selectedUids.contains(user.uid)) {
+                                _selectedUids.remove(user.uid);
+                              } else {
+                                _selectedUids.add(user.uid);
+                              }
+                            });
                           }
 
                           return InkWell(
-                            onTap: onSelect,
+                            onTap: onToggle,
                             child: Container(
                               color: isSelected
                                   ? AppColors.brandPrimary.withValues(
@@ -359,13 +466,12 @@ class _AddCommitteeMemberDialogState extends State<AddCommitteeMemberDialog> {
                               ),
                               child: Row(
                                 children: [
-                                  Radio<String>(
-                                    value: user.uid,
-                                    groupValue: _selectedUser?.uid,
+                                  Checkbox(
+                                    value: isSelected,
                                     activeColor: AppColors.brandPrimary,
                                     onChanged: _isSaving
                                         ? null
-                                        : (_) => onSelect(),
+                                        : (_) => onToggle(),
                                   ),
                                   CircleAvatar(
                                     radius: 20,
@@ -484,12 +590,11 @@ class _AddCommitteeMemberDialogState extends State<AddCommitteeMemberDialog> {
                         borderRadius: AppRadius.borderMd,
                       ),
                     ),
-                    onPressed: (_selectedUser == null || _isSaving)
+                    onPressed: (_selectedUids.isEmpty || _isSaving)
                         ? null
                         : () async {
                             final nav = Navigator.of(context);
                             final messenger = ScaffoldMessenger.of(context);
-                            final selectedName = _selectedUser!.name;
 
                             String defaultRole;
                             switch (widget.committeeType) {
@@ -504,40 +609,23 @@ class _AddCommitteeMemberDialogState extends State<AddCommitteeMemberDialog> {
                                 break;
                             }
 
-                            final roleToSave =
-                                (_selectedUser!.designation != null &&
-                                    _selectedUser!.designation!
-                                        .trim()
-                                        .isNotEmpty)
-                                ? _selectedUser!.designation!.trim()
-                                : defaultRole;
-
-                            final targetZone =
-                                (_selectedUser!.zone != null &&
-                                    _selectedUser!.zone!.trim().isNotEmpty)
-                                ? _selectedUser!.zone
-                                : (_selectedZoneFilter != null &&
-                                          _selectedZoneFilter != 'All'
-                                      ? _selectedZoneFilter
-                                      : null);
-
                             setState(() => _isSaving = true);
-                            final success = await adminProvider
-                                .addMemberToCommittee(
-                                  uid: _selectedUser!.uid,
+                            final count = await adminProvider
+                                .addMembersToCommitteeBatch(
+                                  uids: _selectedUids.toList(),
                                   type: widget.committeeType,
-                                  role: roleToSave,
-                                  zone: targetZone,
+                                  defaultRole: defaultRole,
+                                  zone: _selectedZoneFilter,
                                 );
                             if (!mounted) return;
                             setState(() => _isSaving = false);
 
-                            if (success) {
+                            if (count > 0) {
                               nav.pop();
                               messenger.showSnackBar(
                                 SnackBar(
                                   content: Text(
-                                    '$selectedName added to $committeeTitle.',
+                                    '$count member${count > 1 ? "s" : ""} added to $committeeTitle.',
                                   ),
                                   backgroundColor: Colors.green.shade700,
                                 ),
@@ -547,7 +635,7 @@ class _AddCommitteeMemberDialogState extends State<AddCommitteeMemberDialog> {
                                 SnackBar(
                                   content: Text(
                                     adminProvider.error ??
-                                        'Failed to add member.',
+                                        'Failed to add members.',
                                   ),
                                   backgroundColor: AppColors.error,
                                 ),
@@ -555,15 +643,28 @@ class _AddCommitteeMemberDialogState extends State<AddCommitteeMemberDialog> {
                             }
                           },
                     child: _isSaving
-                        ? const SizedBox(
-                            width: 18,
-                            height: 18,
-                            child: CircularProgressIndicator(
-                              strokeWidth: 2,
-                              color: Colors.white,
-                            ),
+                        ? const Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              SizedBox(
+                                width: 16,
+                                height: 16,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                  color: Colors.white,
+                                ),
+                              ),
+                              SizedBox(width: 8),
+                              Text('Adding...'),
+                            ],
                           )
-                        : const Text('Add to Committee'),
+                        : Text(
+                            _selectedUids.isEmpty
+                                ? 'Select Members'
+                                : _selectedUids.length == 1
+                                    ? 'Add 1 Member'
+                                    : 'Add ${_selectedUids.length} Members',
+                          ),
                   ),
                 ],
               ),

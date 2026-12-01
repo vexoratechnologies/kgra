@@ -1,3 +1,10 @@
+/// Gatekeeper state for unpaid members based on real-time warning & deadline dates.
+enum PaymentGateStatus {
+  none,
+  warning,
+  blocked,
+}
+
 /// Configuration model for remote version-wise and platform-wise payment visibility.
 class PaymentConfigModel {
   final bool isPaymentGloballyEnabled;
@@ -13,6 +20,16 @@ class PaymentConfigModel {
   final String membershipDescription;
   final String membershipPurpose;
 
+  // Yearly QR / manual payment gatekeeper config (managed in RTDB node '0')
+  final bool isPaymentGateEnabled;
+  final String currentPaymentYear;
+  final String? paymentWarningStartDate; // yyyy-MM-dd
+  final String? paymentDeadlineDate; // yyyy-MM-dd (blocked on/after this date)
+  final String paymentWarningTitle;
+  final String paymentWarningMessage;
+  final String paymentBlockTitle;
+  final String paymentBlockMessage;
+
   const PaymentConfigModel({
     this.isPaymentGloballyEnabled = true,
     this.isIosPaymentEnabled = true,
@@ -26,6 +43,14 @@ class PaymentConfigModel {
     this.membershipTitle = 'Annual Membership',
     this.membershipDescription = 'Standard annual association subscription for 12 months.',
     this.membershipPurpose = 'ANNUAL_MEMBERSHIP_FEE',
+    this.isPaymentGateEnabled = true,
+    this.currentPaymentYear = '2026',
+    this.paymentWarningStartDate,
+    this.paymentDeadlineDate,
+    this.paymentWarningTitle = 'Annual Membership Due',
+    this.paymentWarningMessage = 'Your annual membership fee for the current year is due. Please pay before the deadline to continue uninterrupted access.',
+    this.paymentBlockTitle = 'Membership Payment Required',
+    this.paymentBlockMessage = 'The payment deadline has passed. Please pay your annual membership fee via QR code and upload the payment screenshot to unlock the app.',
   });
 
   static List<String> _parseVersions(dynamic raw, List<String> fallback) {
@@ -246,6 +271,50 @@ class PaymentConfigModel {
         data['MEMBERSHIP_PURPOSE'] ??
         data['purpose'];
 
+    final rawGateEnabled = target['IS_PAYMENT_GATE_ENABLED'] ??
+        target['is_payment_gate_enabled'] ??
+        target['isPaymentGateEnabled'] ??
+        source['IS_PAYMENT_GATE_ENABLED'] ??
+        data['IS_PAYMENT_GATE_ENABLED'];
+
+    final rawCurrentYear = target['CURRENT_PAYMENT_YEAR'] ??
+        target['current_payment_year'] ??
+        target['currentPaymentYear'] ??
+        source['CURRENT_PAYMENT_YEAR'] ??
+        data['CURRENT_PAYMENT_YEAR'];
+
+    final rawWarningStart = target['PAYMENT_WARNING_START_DATE'] ??
+        target['payment_warning_start_date'] ??
+        target['paymentWarningStartDate'] ??
+        source['PAYMENT_WARNING_START_DATE'] ??
+        data['PAYMENT_WARNING_START_DATE'];
+
+    final rawDeadline = target['PAYMENT_DEADLINE_DATE'] ??
+        target['payment_deadline_date'] ??
+        target['paymentDeadlineDate'] ??
+        source['PAYMENT_DEADLINE_DATE'] ??
+        data['PAYMENT_DEADLINE_DATE'];
+
+    final rawWarningTitle = target['PAYMENT_WARNING_TITLE'] ??
+        target['payment_warning_title'] ??
+        source['PAYMENT_WARNING_TITLE'] ??
+        data['PAYMENT_WARNING_TITLE'];
+
+    final rawWarningMessage = target['PAYMENT_WARNING_MESSAGE'] ??
+        target['payment_warning_message'] ??
+        source['PAYMENT_WARNING_MESSAGE'] ??
+        data['PAYMENT_WARNING_MESSAGE'];
+
+    final rawBlockTitle = target['PAYMENT_BLOCK_TITLE'] ??
+        target['payment_block_title'] ??
+        source['PAYMENT_BLOCK_TITLE'] ??
+        data['PAYMENT_BLOCK_TITLE'];
+
+    final rawBlockMessage = target['PAYMENT_BLOCK_MESSAGE'] ??
+        target['payment_block_message'] ??
+        source['PAYMENT_BLOCK_MESSAGE'] ??
+        data['PAYMENT_BLOCK_MESSAGE'];
+
     return PaymentConfigModel(
       isPaymentGloballyEnabled: _parseBool(rawIsGlobalEnabled) ?? true,
       isIosPaymentEnabled: _parseBool(rawIsIosEnabled) ?? true,
@@ -261,6 +330,22 @@ class PaymentConfigModel {
       membershipDescription: rawDescription?.toString() ??
           'Standard annual association subscription for 12 months.',
       membershipPurpose: rawPurpose?.toString() ?? 'ANNUAL_MEMBERSHIP_FEE',
+      isPaymentGateEnabled: _parseBool(rawGateEnabled) ?? true,
+      currentPaymentYear: (rawCurrentYear?.toString().trim().isNotEmpty ?? false)
+          ? rawCurrentYear.toString().trim()
+          : DateTime.now().year.toString(),
+      paymentWarningStartDate: rawWarningStart?.toString().trim().isNotEmpty == true
+          ? rawWarningStart.toString().trim()
+          : null,
+      paymentDeadlineDate: rawDeadline?.toString().trim().isNotEmpty == true
+          ? rawDeadline.toString().trim()
+          : null,
+      paymentWarningTitle: rawWarningTitle?.toString() ?? 'Annual Membership Due',
+      paymentWarningMessage: rawWarningMessage?.toString() ??
+          'Your annual membership fee for the current year is due. Please pay before the deadline to continue uninterrupted access.',
+      paymentBlockTitle: rawBlockTitle?.toString() ?? 'Membership Payment Required',
+      paymentBlockMessage: rawBlockMessage?.toString() ??
+          'The payment deadline has passed. Please pay your annual membership fee via QR code and upload the payment screenshot to unlock the app.',
     );
   }
 
@@ -277,6 +362,16 @@ class PaymentConfigModel {
     String? membershipTitle,
     String? membershipDescription,
     String? membershipPurpose,
+    bool? isPaymentGateEnabled,
+    String? currentPaymentYear,
+    String? paymentWarningStartDate,
+    String? paymentDeadlineDate,
+    String? paymentWarningTitle,
+    String? paymentWarningMessage,
+    String? paymentBlockTitle,
+    String? paymentBlockMessage,
+    bool clearWarningStartDate = false,
+    bool clearDeadlineDate = false,
   }) {
     return PaymentConfigModel(
       isPaymentGloballyEnabled: isPaymentGloballyEnabled ?? this.isPaymentGloballyEnabled,
@@ -291,6 +386,18 @@ class PaymentConfigModel {
       membershipTitle: membershipTitle ?? this.membershipTitle,
       membershipDescription: membershipDescription ?? this.membershipDescription,
       membershipPurpose: membershipPurpose ?? this.membershipPurpose,
+      isPaymentGateEnabled: isPaymentGateEnabled ?? this.isPaymentGateEnabled,
+      currentPaymentYear: currentPaymentYear ?? this.currentPaymentYear,
+      paymentWarningStartDate: clearWarningStartDate
+          ? null
+          : (paymentWarningStartDate ?? this.paymentWarningStartDate),
+      paymentDeadlineDate: clearDeadlineDate
+          ? null
+          : (paymentDeadlineDate ?? this.paymentDeadlineDate),
+      paymentWarningTitle: paymentWarningTitle ?? this.paymentWarningTitle,
+      paymentWarningMessage: paymentWarningMessage ?? this.paymentWarningMessage,
+      paymentBlockTitle: paymentBlockTitle ?? this.paymentBlockTitle,
+      paymentBlockMessage: paymentBlockMessage ?? this.paymentBlockMessage,
     );
   }
 
@@ -308,7 +415,45 @@ class PaymentConfigModel {
       'membershipTitle': membershipTitle,
       'membershipDescription': membershipDescription,
       'membershipPurpose': membershipPurpose,
+      'isPaymentGateEnabled': isPaymentGateEnabled,
+      'currentPaymentYear': currentPaymentYear,
+      'paymentWarningStartDate': paymentWarningStartDate,
+      'paymentDeadlineDate': paymentDeadlineDate,
+      'paymentWarningTitle': paymentWarningTitle,
+      'paymentWarningMessage': paymentWarningMessage,
+      'paymentBlockTitle': paymentBlockTitle,
+      'paymentBlockMessage': paymentBlockMessage,
     };
+  }
+
+  static DateTime? _parseDateOnly(String? raw) {
+    if (raw == null || raw.trim().isEmpty) return null;
+    final parsed = DateTime.tryParse(raw.trim());
+    if (parsed == null) return null;
+    return DateTime(parsed.year, parsed.month, parsed.day);
+  }
+
+  /// Evaluates whether an unpaid user should see no gate, a skippable warning, or a hard block.
+  PaymentGateStatus evaluateGateStatus({
+    required bool hasPaidCurrentYear,
+    DateTime? now,
+  }) {
+    if (!isPaymentGateEnabled || hasPaidCurrentYear) {
+      return PaymentGateStatus.none;
+    }
+
+    final current = now ?? DateTime.now();
+    final today = DateTime(current.year, current.month, current.day);
+    final warningStart = _parseDateOnly(paymentWarningStartDate);
+    final deadline = _parseDateOnly(paymentDeadlineDate);
+
+    if (deadline != null && !today.isBefore(deadline)) {
+      return PaymentGateStatus.blocked;
+    }
+    if (warningStart != null && !today.isBefore(warningStart)) {
+      return PaymentGateStatus.warning;
+    }
+    return PaymentGateStatus.none;
   }
 
   /// Determines whether payment is visible/enabled for the given platform, app version, and build number

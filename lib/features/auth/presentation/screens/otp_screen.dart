@@ -8,6 +8,8 @@ import '../../../../core/theme/app_radius.dart';
 import '../../../../core/theme/app_spacing.dart';
 import '../../../../core/theme/app_text_style.dart';
 import '../../../../core/utils/app_snack_bar.dart';
+import '../../../payment/data/models/payment_config_model.dart';
+import '../../../payment/presentation/providers/payment_provider.dart';
 import '../providers/auth_provider.dart';
 
 /// OtpScreen implements mockup 2 (Verify OTP page).
@@ -84,8 +86,19 @@ class _OtpScreenState extends State<OtpScreen> {
         // Redirect to Pending screen
         context.go(AppRoutes.pending);
       } else {
-        // Fully authenticated -> Go to Home
-        context.go(AppRoutes.home);
+        // Fully authenticated -> Check yearly payment gatekeeper
+        final paymentProvider = context.read<PaymentProvider>();
+        await paymentProvider.waitForConfig();
+        if (!mounted) return;
+        final gateStatus =
+            paymentProvider.evaluateGateStatusForUser(authProvider.currentUser);
+        if (gateStatus == PaymentGateStatus.blocked) {
+          context.go('${AppRoutes.paymentGate}?blocked=true');
+        } else if (gateStatus == PaymentGateStatus.warning) {
+          context.go(AppRoutes.paymentGate);
+        } else {
+          context.go(AppRoutes.home);
+        }
       }
     } else if (mounted) {
       AppSnackBar.showError(context, authProvider.error ?? 'Verification failed.');

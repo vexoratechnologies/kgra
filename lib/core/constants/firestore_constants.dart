@@ -23,6 +23,7 @@ class FirestoreCollections {
   static const String events = 'EVENTS';
   static const String designations = 'DESIGNATIONS';
   static const String counters = 'COUNTERS';
+  static const String adminLogs = 'ADMIN_LOGS';
 }
 
 /// FirestoreFields holds all field names inside firestore documents to prevent hardcoding.

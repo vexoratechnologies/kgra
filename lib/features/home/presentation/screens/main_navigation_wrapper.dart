@@ -13,6 +13,8 @@ import '../../../auth/presentation/providers/auth_provider.dart';
 import '../../../notification/presentation/providers/notification_provider.dart';
 import '../../../notification/presentation/screens/notifications_screen.dart';
 import '../../../profile/presentation/screens/profile_screen.dart';
+import '../../../payment/data/models/payment_config_model.dart';
+import '../../../payment/presentation/providers/payment_provider.dart';
 import '../../../../core/routes/app_routes.dart';
 import '../../../../core/widgets/compact_app_bar.dart';
 import '../../../../core/update/app_version_service.dart';
@@ -141,6 +143,18 @@ class _MainNavigationWrapperState extends State<MainNavigationWrapper> {
 
   @override
   Widget build(BuildContext context) {
+    final paymentProvider = context.watch<PaymentProvider>();
+    final authProvider = context.watch<AuthProvider>();
+    final gateStatus =
+        paymentProvider.evaluateGateStatusForUser(authProvider.currentUser);
+    if (gateStatus == PaymentGateStatus.blocked) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) {
+          context.go('${AppRoutes.paymentGate}?blocked=true');
+        }
+      });
+    }
+
     return Scaffold(
       body: IndexedStack(
         index: _selectedIndex,

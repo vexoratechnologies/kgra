@@ -30,6 +30,7 @@ import '../../features/admin/presentation/screens/super_admin_dashboard.dart';
 import '../../features/profile/presentation/screens/profile_screen.dart';
 import '../../features/profile/presentation/screens/edit_profile_screen.dart';
 import '../../features/payment/presentation/screens/payment_screen.dart';
+import '../../features/payment/presentation/screens/payment_gate_screen.dart';
 import '../widgets/compact_app_bar.dart';
 
 /// AppRoutes defines all navigation routes and transition effects for the application.
@@ -60,6 +61,7 @@ class AppRoutes {
   static const String liveSessions = '/live-sessions';
   static const String settings = '/settings';
   static const String payment = '/payment';
+  static const String paymentGate = '/payment-gate';
   static const String beneficiary = '/beneficiary';
   static const String stateCommittee = '/state-committee';
   static const String executiveCommittee = '/executive-committee';
@@ -273,11 +275,25 @@ class AppRoutes {
       ),
       GoRoute(
         path: payment,
-        pageBuilder: (context, state) => fadeSlideTransitionPage(
-          context: context,
-          state: state,
-          child: const PaymentScreen(),
-        ),
+        pageBuilder: (context, state) {
+          final fromGate = state.uri.queryParameters['fromGate'] == 'true';
+          return fadeSlideTransitionPage(
+            context: context,
+            state: state,
+            child: PaymentScreen(fromGate: fromGate),
+          );
+        },
+      ),
+      GoRoute(
+        path: paymentGate,
+        pageBuilder: (context, state) {
+          final isBlocked = state.uri.queryParameters['blocked'] == 'true';
+          return fadeSlideTransitionPage(
+            context: context,
+            state: state,
+            child: PaymentGateScreen(initialBlocked: isBlocked),
+          );
+        },
       ),
       GoRoute(
         path: beneficiary,

@@ -258,4 +258,69 @@ class PaymentRepository {
   Future<List<PaymentTransactionModel>> getAllTransactions() {
     return _firebaseService.getAllTransactions();
   }
+
+  /// Watch active QR configuration from PAYMENT_QR/active_qr
+  Stream<PaymentQrConfigModel?> watchActiveQrConfig() {
+    return _firebaseService.watchActiveQrConfig();
+  }
+
+  /// Save active QR configuration (Admin)
+  Future<void> saveQrConfig(PaymentQrConfigModel qrConfig) {
+    return _firebaseService.saveQrConfig(qrConfig);
+  }
+
+  /// Update yearly payment schedule & gatekeeper settings (Admin)
+  Future<void> updatePaymentScheduleConfig(PaymentConfigModel config) {
+    return _firebaseService.updatePaymentScheduleConfig(config);
+  }
+
+  /// Submit a manual QR payment screenshot proof
+  Future<PaymentTransactionModel> submitManualPaymentProof({
+    required String userId,
+    required String userName,
+    required String userPhone,
+    String? membershipId,
+    String? designation,
+    String? institution,
+    String? zone,
+    required double amount,
+    required String paymentYear,
+    required String screenshotUrl,
+    String? transactionRef,
+    required String platform,
+  }) {
+    return _firebaseService.submitManualPaymentProof(
+      userId: userId,
+      userName: userName,
+      userPhone: userPhone,
+      membershipId: membershipId,
+      designation: designation,
+      institution: institution,
+      zone: zone,
+      amount: amount,
+      paymentYear: paymentYear,
+      screenshotUrl: screenshotUrl,
+      transactionRef: transactionRef,
+      platform: platform,
+    );
+  }
+
+  /// Admin review (VERIFIED / REJECTED) for a manual payment submission
+  Future<void> reviewManualPayment({
+    required String paymentId,
+    required String userId,
+    required String paymentYear,
+    required String newStatus,
+    String? rejectionReason,
+    String? reviewedBy,
+  }) {
+    return _firebaseService.reviewManualPayment(
+      paymentId: paymentId,
+      userId: userId,
+      paymentYear: paymentYear,
+      newStatus: newStatus,
+      rejectionReason: rejectionReason,
+      reviewedBy: reviewedBy,
+    );
+  }
 }

@@ -1,5 +1,55 @@
 import 'package:cloud_firestore/cloud_firestore.dart';
 
+/// Represents the active QR code & UPI details stored in the PAYMENT_QR collection
+class PaymentQrConfigModel {
+  final String id;
+  final String qrImageUrl;
+  final String upiId;
+  final String accountName;
+  final String instructions;
+  final bool isActive;
+  final DateTime? updatedAt;
+  final String? updatedBy;
+
+  const PaymentQrConfigModel({
+    this.id = 'active_qr',
+    this.qrImageUrl = '',
+    this.upiId = '',
+    this.accountName = '',
+    this.instructions = '',
+    this.isActive = true,
+    this.updatedAt,
+    this.updatedBy,
+  });
+
+  factory PaymentQrConfigModel.fromMap(Map<String, dynamic> map, String docId) {
+    return PaymentQrConfigModel(
+      id: docId,
+      qrImageUrl: (map['qrImageUrl'] as String?)?.trim() ?? '',
+      upiId: (map['upiId'] as String?)?.trim() ?? '',
+      accountName: (map['accountName'] as String?)?.trim() ?? '',
+      instructions: (map['instructions'] as String?)?.trim() ?? '',
+      isActive: map['isActive'] as bool? ?? true,
+      updatedAt: (map['updatedAt'] is Timestamp)
+          ? (map['updatedAt'] as Timestamp).toDate()
+          : null,
+      updatedBy: map['updatedBy'] as String?,
+    );
+  }
+
+  Map<String, dynamic> toMap() {
+    return {
+      'qrImageUrl': qrImageUrl,
+      'upiId': upiId,
+      'accountName': accountName,
+      'instructions': instructions,
+      'isActive': isActive,
+      'updatedAt': FieldValue.serverTimestamp(),
+      'updatedBy': updatedBy,
+    };
+  }
+}
+
 /// Represents an individual payment attempt logged to the PAYMENT_ATTEMPTS collection
 class PaymentAttemptModel {
   final String attemptId;
@@ -107,8 +157,12 @@ class PaymentAttemptModel {
       'paymentId': paymentId,
       'paymentMethod': paymentMethod,
       'platform': platform,
-      'createdAt': createdAt != null ? Timestamp.fromDate(createdAt!) : FieldValue.serverTimestamp(),
-      'updatedAt': updatedAt != null ? Timestamp.fromDate(updatedAt!) : FieldValue.serverTimestamp(),
+      'createdAt': createdAt != null
+          ? Timestamp.fromDate(createdAt!)
+          : FieldValue.serverTimestamp(),
+      'updatedAt': updatedAt != null
+          ? Timestamp.fromDate(updatedAt!)
+          : FieldValue.serverTimestamp(),
     };
   }
 }
@@ -142,6 +196,14 @@ class PaymentTransactionModel {
   final DateTime? paidAt;
   final DateTime? verifiedAt;
 
+  // Manual QR + Screenshot proof fields
+  final String? paymentYear;
+  final String? screenshotUrl;
+  final String? transactionRef;
+  final String? rejectionReason;
+  final String? reviewedBy;
+  final DateTime? reviewedAt;
+
   PaymentTransactionModel({
     required this.paymentId,
     required this.orderId,
@@ -169,9 +231,18 @@ class PaymentTransactionModel {
     this.platform,
     this.paidAt,
     this.verifiedAt,
+    this.paymentYear,
+    this.screenshotUrl,
+    this.transactionRef,
+    this.rejectionReason,
+    this.reviewedBy,
+    this.reviewedAt,
   });
 
-  factory PaymentTransactionModel.fromMap(Map<String, dynamic> map, String docId) {
+  factory PaymentTransactionModel.fromMap(
+    Map<String, dynamic> map,
+    String docId,
+  ) {
     return PaymentTransactionModel(
       paymentId: docId,
       orderId: map['orderId'] as String? ?? '',
@@ -199,9 +270,20 @@ class PaymentTransactionModel {
       platform: map['platform'] as String?,
       paidAt: (map['paidAt'] is Timestamp)
           ? (map['paidAt'] as Timestamp).toDate()
+          : (map['submittedAt'] is Timestamp)
+          ? (map['submittedAt'] as Timestamp).toDate()
           : null,
       verifiedAt: (map['verifiedAt'] is Timestamp)
           ? (map['verifiedAt'] as Timestamp).toDate()
+          : null,
+      paymentYear:
+          map['paymentYear'] as String? ?? map['financialYear'] as String?,
+      screenshotUrl: map['screenshotUrl'] as String?,
+      transactionRef: map['transactionRef'] as String?,
+      rejectionReason: map['rejectionReason'] as String?,
+      reviewedBy: map['reviewedBy'] as String?,
+      reviewedAt: (map['reviewedAt'] is Timestamp)
+          ? (map['reviewedAt'] as Timestamp).toDate()
           : null,
     );
   }
@@ -232,8 +314,18 @@ class PaymentTransactionModel {
       'membershipType': membershipType,
       'membershipValidUntil': membershipValidUntil,
       'platform': platform,
-      'paidAt': paidAt != null ? Timestamp.fromDate(paidAt!) : FieldValue.serverTimestamp(),
-      'verifiedAt': verifiedAt != null ? Timestamp.fromDate(verifiedAt!) : FieldValue.serverTimestamp(),
+      'paidAt': paidAt != null
+          ? Timestamp.fromDate(paidAt!)
+          : FieldValue.serverTimestamp(),
+      'verifiedAt': verifiedAt != null
+          ? Timestamp.fromDate(verifiedAt!)
+          : FieldValue.serverTimestamp(),
+      if (paymentYear != null) 'paymentYear': paymentYear,
+      if (screenshotUrl != null) 'screenshotUrl': screenshotUrl,
+      if (transactionRef != null) 'transactionRef': transactionRef,
+      if (rejectionReason != null) 'rejectionReason': rejectionReason,
+      if (reviewedBy != null) 'reviewedBy': reviewedBy,
+      if (reviewedAt != null) 'reviewedAt': Timestamp.fromDate(reviewedAt!),
     };
   }
 }

@@ -6,6 +6,7 @@ import 'package:razorpay_flutter/razorpay_flutter.dart';
 import '../../data/models/payment_config_model.dart';
 import '../../data/models/payment_model.dart';
 import '../../data/repositories/payment_repository.dart';
+import '../../../auth/data/models/user_model.dart';
 
 class PaymentProvider extends ChangeNotifier {
   final PaymentRepository _repository;
@@ -306,6 +307,89 @@ class PaymentProvider extends ChangeNotifier {
   /// Toggle config remotely (Admin)
   Future<void> updateConfig(PaymentConfigModel newConfig) async {
     await _repository.updatePaymentConfig(newConfig);
+  }
+
+  /// Update yearly payment schedule & gatekeeper settings (Admin)
+  Future<void> updateScheduleConfig(PaymentConfigModel newConfig) async {
+    await _repository.updatePaymentScheduleConfig(newConfig);
+  }
+
+  /// Watch active QR configuration from PAYMENT_QR
+  Stream<PaymentQrConfigModel?> watchActiveQrConfig() {
+    return _repository.watchActiveQrConfig();
+  }
+
+  /// Save active QR configuration (Admin)
+  Future<void> saveQrConfig(PaymentQrConfigModel qrConfig) async {
+    await _repository.saveQrConfig(qrConfig);
+  }
+
+  /// Evaluate payment gatekeeper status for a user
+  PaymentGateStatus evaluateGateStatusForUser(UserModel? user) {
+    if (user == null) return PaymentGateStatus.none;
+    final hasPaid = user.hasPaidForYear(_config.currentPaymentYear);
+    return _config.evaluateGateStatus(hasPaidCurrentYear: hasPaid);
+  }
+
+  /// Submit a manual QR payment screenshot proof
+  Future<PaymentTransactionModel?> submitManualPaymentProof({
+    required UserModel user,
+    required double amount,
+    required String paymentYear,
+    required String screenshotUrl,
+    String? transactionRef,
+  }) async {
+    _isLoading = true;
+    _errorMessage = null;
+    _successMessage = null;
+    notifyListeners();
+
+    try {
+      final platformStr = kIsWeb ? 'WEB' : (Platform.isIOS ? 'IOS' : 'ANDROID');
+      final tx = await _repository.submitManualPaymentProof(
+        userId: user.uid,
+        userName: user.name,
+        userPhone: user.phoneNumber,
+        membershipId: user.membershipId,
+        designation: user.designation,
+        institution: user.institution,
+        zone: user.zone,
+        amount: amount,
+        paymentYear: paymentYear,
+        screenshotUrl: screenshotUrl,
+        transactionRef: transactionRef,
+        platform: platformStr,
+      );
+      _isLoading = false;
+      _successMessage = 'Payment proof submitted for $paymentYear!';
+      notifyListeners();
+      return tx;
+    } catch (e) {
+      _isLoading = false;
+      _errorMessage = e.toString();
+      notifyListeners();
+      return null;
+    }
+  }
+
+  /// Admin review: VERIFIED or REJECTED
+  Future<void> reviewManualPayment({
+    required String paymentId,
+    required String userId,
+    required String paymentYear,
+    required String newStatus,
+    String? rejectionReason,
+    String? reviewedBy,
+  }) async {
+    await _repository.reviewManualPayment(
+      paymentId: paymentId,
+      userId: userId,
+      paymentYear: paymentYear,
+      newStatus: newStatus,
+      rejectionReason: rejectionReason,
+      reviewedBy: reviewedBy,
+    );
+    await fetchAllTransactions();
   }
 
   @override

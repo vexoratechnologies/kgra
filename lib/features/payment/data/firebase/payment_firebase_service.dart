@@ -21,6 +21,8 @@ class PaymentFirebaseService {
   static const String paymentsCollection = 'PAYMENTS';
   static const String configCollection = 'CONFIG';
   static const String configDocId = 'PAYMENT_CONFIG';
+  static const String qrCollection = 'PAYMENT_QR';
+  static const String activeQrDocId = 'active_qr';
   static const String usersCollection = 'USERS';
 
   PaymentFirebaseService({
@@ -260,64 +262,202 @@ class PaymentFirebaseService {
     });
   }
 
-  /// Fetch all unified transactions (verified payments and any distinct attempts)
+  /// Fetch all transactions from PAYMENTS collection (excludes legacy PAYMENT_ATTEMPTS)
   Future<List<PaymentTransactionModel>> getAllTransactions() async {
-    final Map<String, PaymentTransactionModel> transactions = {};
+    final List<PaymentTransactionModel> list = [];
 
-    // 1. Fetch completed payments
     try {
-      final paymentsSnapshot = await _firestore.collection(paymentsCollection).get();
+      final paymentsSnapshot =
+          await _firestore.collection(paymentsCollection).get();
       for (final doc in paymentsSnapshot.docs) {
-        final payment = PaymentTransactionModel.fromMap(doc.data(), doc.id);
-        final key = payment.orderId.isNotEmpty ? payment.orderId : payment.paymentId;
-        transactions[key] = payment;
+        list.add(PaymentTransactionModel.fromMap(doc.data(), doc.id));
       }
     } catch (e) {
       debugPrint('[PaymentFirebaseService] Error fetching PAYMENTS: $e');
     }
 
-    // 2. Fetch attempts for any initiated/failed/cancelled
-    try {
-      final attemptsSnapshot = await _firestore.collection(attemptsCollection).get();
-      for (final doc in attemptsSnapshot.docs) {
-        final attempt = PaymentAttemptModel.fromMap(doc.data(), doc.id);
-        final key = attempt.orderId.isNotEmpty ? attempt.orderId : attempt.attemptId;
-        if (!transactions.containsKey(key)) {
-          transactions[key] = PaymentTransactionModel(
-            paymentId: attempt.paymentId ?? attempt.attemptId,
-            orderId: attempt.orderId,
-            receiptNumber: attempt.receiptNumber ?? attempt.receipt,
-            attemptId: attempt.attemptId,
-            userId: attempt.userId,
-            userName: attempt.userName,
-            userPhone: attempt.userPhone,
-            userEmail: attempt.userEmail,
-            membershipId: attempt.membershipId,
-            designation: attempt.designation,
-            institution: attempt.institution,
-            zone: attempt.zone,
-            amount: attempt.amount,
-            currency: attempt.currency,
-            status: attempt.status,
-            purpose: attempt.purpose,
-            financialYear: attempt.financialYear,
-            paymentMethod: attempt.paymentMethod,
-            platform: attempt.platform,
-            paidAt: attempt.createdAt,
-            verifiedAt: attempt.updatedAt,
-          );
-        }
-      }
-    } catch (e) {
-      debugPrint('[PaymentFirebaseService] Error fetching PAYMENT_ATTEMPTS: $e');
-    }
-
-    final list = transactions.values.toList();
     list.sort((a, b) {
       final aDate = a.paidAt ?? DateTime.fromMillisecondsSinceEpoch(0);
       final bDate = b.paidAt ?? DateTime.fromMillisecondsSinceEpoch(0);
       return bDate.compareTo(aDate);
     });
     return list;
+  }
+
+  // ---------------------------------------------------------------------------
+  // QR Code + Screenshot Manual Yearly Payment Flow
+  // ---------------------------------------------------------------------------
+
+  /// Stream the active QR payment configuration from Firestore PAYMENT_QR/active_qr
+  Stream<PaymentQrConfigModel?> watchActiveQrConfig() {
+    return _firestore
+        .collection(qrCollection)
+        .doc(activeQrDocId)
+        .snapshots()
+        .map((doc) {
+      if (!doc.exists || doc.data() == null) return null;
+      return PaymentQrConfigModel.fromMap(doc.data()!, doc.id);
+    });
+  }
+
+  /// Fetch active QR configuration once
+  Future<PaymentQrConfigModel?> getActiveQrConfig() async {
+    try {
+      final doc = await _firestore.collection(qrCollection).doc(activeQrDocId).get();
+      if (doc.exists && doc.data() != null) {
+        return PaymentQrConfigModel.fromMap(doc.data()!, doc.id);
+      }
+    } catch (e) {
+      debugPrint('[PaymentFirebaseService] Error fetching active QR: $e');
+    }
+    return null;
+  }
+
+  /// Save or update the active QR configuration (Admin)
+  Future<void> saveQrConfig(PaymentQrConfigModel qrConfig) async {
+    await _firestore
+        .collection(qrCollection)
+        .doc(activeQrDocId)
+        .set(qrConfig.toMap(), SetOptions(merge: true));
+  }
+
+  /// Update yearly payment schedule & gatekeeper settings in RTDB node '0' (Admin)
+  Future<void> updatePaymentScheduleConfig(PaymentConfigModel config) async {
+    await _realtimeDb.ref(rtdbRootNode).update({
+      'IS_PAYMENT_GATE_ENABLED': config.isPaymentGateEnabled,
+      'CURRENT_PAYMENT_YEAR': config.currentPaymentYear,
+      'ANNUAL_MEMBERSHIP_AMOUNT': config.annualMembershipAmount,
+      'PAYMENT_WARNING_START_DATE': config.paymentWarningStartDate ?? '',
+      'PAYMENT_DEADLINE_DATE': config.paymentDeadlineDate ?? '',
+      'PAYMENT_WARNING_TITLE': config.paymentWarningTitle,
+      'PAYMENT_WARNING_MESSAGE': config.paymentWarningMessage,
+      'PAYMENT_BLOCK_TITLE': config.paymentBlockTitle,
+      'PAYMENT_BLOCK_MESSAGE': config.paymentBlockMessage,
+    });
+  }
+
+  /// Submit a manual QR payment screenshot proof and mark the user paid for [paymentYear].
+  Future<PaymentTransactionModel> submitManualPaymentProof({
+    required String userId,
+    required String userName,
+    required String userPhone,
+    String? membershipId,
+    String? designation,
+    String? institution,
+    String? zone,
+    required double amount,
+    required String paymentYear,
+    required String screenshotUrl,
+    String? transactionRef,
+    required String platform,
+  }) async {
+    final now = DateTime.now();
+    final docId = 'qr_${paymentYear}_${userId}_${now.millisecondsSinceEpoch}';
+    final receiptNumber = 'KGRA/$paymentYear/${now.millisecondsSinceEpoch.toString().substring(7)}';
+
+    final payment = PaymentTransactionModel(
+      paymentId: docId,
+      orderId: docId,
+      receiptNumber: receiptNumber,
+      userId: userId,
+      userName: userName,
+      userPhone: userPhone,
+      membershipId: membershipId,
+      designation: designation,
+      institution: institution,
+      zone: zone,
+      amount: amount,
+      currency: 'INR',
+      status: 'APPROVED',
+      purpose: 'ANNUAL_MEMBERSHIP_FEE',
+      purposeLabel: 'Annual Membership ($paymentYear)',
+      financialYear: paymentYear,
+      paymentYear: paymentYear,
+      paymentMethod: 'QR_UPI',
+      membershipType: 'ANNUAL',
+      platform: platform,
+      screenshotUrl: screenshotUrl,
+      transactionRef: (transactionRef != null && transactionRef.trim().isNotEmpty)
+          ? transactionRef.trim()
+          : null,
+      paidAt: now,
+      verifiedAt: now,
+    );
+
+    await _firestore
+        .collection(paymentsCollection)
+        .doc(docId)
+        .set(payment.toMap(), SetOptions(merge: true));
+
+    // Update USERS document with year-keyed payment history (never overwrites prior years)
+    await _firestore.collection(usersCollection).doc(userId).set({
+      'isMemberPaid': true,
+      'lastPaidYear': paymentYear,
+      'paidYears': FieldValue.arrayUnion([paymentYear]),
+      'lastPaymentId': docId,
+      'lastPaymentDate': FieldValue.serverTimestamp(),
+      'yearlyPayments': {
+        paymentYear: {
+          'paymentId': docId,
+          'status': 'APPROVED',
+          'amount': amount,
+          'screenshotUrl': screenshotUrl,
+          if (transactionRef != null && transactionRef.trim().isNotEmpty)
+            'transactionRef': transactionRef.trim(),
+          'paidAt': now.toIso8601String(),
+        },
+      },
+    }, SetOptions(merge: true));
+
+    return payment;
+  }
+
+  /// Admin review: VERIFIED or REJECTED for a manual payment submission.
+  Future<void> reviewManualPayment({
+    required String paymentId,
+    required String userId,
+    required String paymentYear,
+    required String newStatus, // 'VERIFIED' or 'REJECTED'
+    String? rejectionReason,
+    String? reviewedBy,
+  }) async {
+    final normalizedStatus = newStatus.toUpperCase();
+
+    await _firestore.collection(paymentsCollection).doc(paymentId).set({
+      'status': normalizedStatus,
+      'rejectionReason': normalizedStatus == 'REJECTED' ? rejectionReason : null,
+      'reviewedBy': reviewedBy,
+      'reviewedAt': FieldValue.serverTimestamp(),
+    }, SetOptions(merge: true));
+
+    if (userId.isEmpty || paymentYear.isEmpty) return;
+
+    if (normalizedStatus == 'REJECTED') {
+      await _firestore.collection(usersCollection).doc(userId).set({
+        'isMemberPaid': false,
+        'paidYears': FieldValue.arrayRemove([paymentYear]),
+        'yearlyPayments': {
+          paymentYear: {
+            'paymentId': paymentId,
+            'status': 'REJECTED',
+            if (rejectionReason != null) 'rejectionReason': rejectionReason,
+            'reviewedAt': DateTime.now().toIso8601String(),
+          },
+        },
+      }, SetOptions(merge: true));
+    } else if (normalizedStatus == 'VERIFIED') {
+      await _firestore.collection(usersCollection).doc(userId).set({
+        'isMemberPaid': true,
+        'lastPaidYear': paymentYear,
+        'paidYears': FieldValue.arrayUnion([paymentYear]),
+        'yearlyPayments': {
+          paymentYear: {
+            'paymentId': paymentId,
+            'status': 'VERIFIED',
+            'reviewedAt': DateTime.now().toIso8601String(),
+          },
+        },
+      }, SetOptions(merge: true));
+    }
   }
 }

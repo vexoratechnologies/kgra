@@ -1280,7 +1280,16 @@ class _AdminUsersScreenState extends State<AdminUsersScreen> {
       usersList = adminProvider.rejectedUsers;
     }
 
-    final filteredUsers = _filterUsers(usersList);
+    final filteredUsers = _filterUsers(usersList)
+      ..sort((a, b) {
+        int extractSeq(UserModel u) {
+          final id = u.membershipId;
+          if (id == null || id.trim().isEmpty) return 999999;
+          final match = RegExp(r'/(\d+)$').firstMatch(id.trim());
+          return match != null ? (int.tryParse(match.group(1)!) ?? 999999) : 999999;
+        }
+        return extractSeq(a).compareTo(extractSeq(b));
+      });
 
     return Column(
       children: [
@@ -1601,10 +1610,25 @@ class _AdminUsersScreenState extends State<AdminUsersScreen> {
                       itemBuilder: (context, index) {
                         final user = filteredUsers[index];
                         final isExpanded = _expandedUserUid == user.uid;
+                        if (user.profileImageId != null &&
+                            user.profileImageId!.isNotEmpty &&
+                            !adminProvider.userImages.containsKey(user.uid)) {
+                          adminProvider.fetchUserImage(user.profileImageId!, user.uid);
+                        }
                         final base64Image = adminProvider.userImages[user.uid];
                         final isImgLoading = adminProvider.isImageLoading(
                           user.uid,
                         );
+
+                        ImageProvider? listImageProvider;
+                        if (user.profileImageId != null &&
+                            user.profileImageId!.startsWith('http')) {
+                          listImageProvider = NetworkImage(user.profileImageId!);
+                        } else if (base64Image != null && base64Image.isNotEmpty) {
+                          try {
+                            listImageProvider = MemoryImage(base64Decode(base64Image));
+                          } catch (_) {}
+                        }
 
                         return AnimatedContainer(
                           duration: const Duration(milliseconds: 250),
@@ -1649,11 +1673,18 @@ class _AdminUsersScreenState extends State<AdminUsersScreen> {
                                         backgroundColor: AppColors
                                             .brandSecondary
                                             .withValues(alpha: 0.06),
-                                        child: const Icon(
-                                          Icons.person,
-                                          color: AppColors.brandPrimary,
-                                          size: 22,
-                                        ),
+                                        backgroundImage: listImageProvider,
+                                        child: listImageProvider == null
+                                            ? Text(
+                                                user.name.isNotEmpty
+                                                    ? user.name[0].toUpperCase()
+                                                    : '?',
+                                                style: const TextStyle(
+                                                  color: AppColors.brandPrimary,
+                                                  fontWeight: FontWeight.bold,
+                                                ),
+                                              )
+                                            : null,
                                       ),
                                       const SizedBox(width: AppSpacing.md),
                                       Expanded(

@@ -678,9 +678,13 @@ class _EditMemberDialogState extends State<EditMemberDialog> {
                           isWide: isWide,
                           first: TextFormField(
                             controller: _membershipIdController,
+                            readOnly: true,
                             decoration: InputDecoration(
-                              labelText: 'Membership ID',
-                              hintText: 'e.g. KGRA/SZ/001',
+                              labelText: 'Membership ID (Read-only)',
+                              hintText: 'Auto-assigned by system',
+                              helperText: 'Assigned automatically by system',
+                              filled: true,
+                              fillColor: Colors.grey.shade100,
                               prefixIcon: const Icon(
                                 Icons.card_membership_outlined,
                                 size: 18,

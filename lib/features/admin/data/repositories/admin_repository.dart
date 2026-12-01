@@ -50,9 +50,40 @@ class AdminRepository {
     await _firestoreService.deleteUser(uid);
   }
 
+  /// Logs administrative action into Firestore ADMIN_LOGS.
+  Future<void> logAdminAction({
+    required String action,
+    required String adminUsername,
+    required String adminRole,
+    required String targetUid,
+    String? targetName,
+    String? targetMembershipId,
+    Map<String, dynamic>? details,
+  }) async {
+    await _firestoreService.logAdminAction(
+      action: action,
+      adminUsername: adminUsername,
+      adminRole: adminRole,
+      targetUid: targetUid,
+      targetName: targetName,
+      targetMembershipId: targetMembershipId,
+      details: details,
+    );
+  }
+
   /// Updates a user's details completely in Firestore.
   Future<void> updateUser(UserModel user) async {
     await _firestoreService.saveUser(user);
+  }
+
+  /// Saves multiple users in batch in Firestore.
+  Future<void> saveUsersBatch(List<UserModel> users) async {
+    await _firestoreService.saveUsersBatch(users);
+  }
+
+  /// Resequences members (124 -> 49, etc.) to restore sequential continuation.
+  Future<Map<String, dynamic>> resequenceMembersContinuation() async {
+    return await _firestoreService.resequenceMembersContinuation();
   }
 
   /// Saves or updates a user profile image document in Firestore.

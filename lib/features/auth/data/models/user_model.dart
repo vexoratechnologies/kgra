@@ -25,6 +25,10 @@ class UserModel {
   final String? stateCommitteeRole;
   final String? executiveCommitteeRole;
   final String? zonalCommitteeRole;
+  final bool isMemberPaid;
+  final List<String> paidYears;
+  final String? lastPaidYear;
+  final Map<String, dynamic> yearlyPayments;
 
   const UserModel({
     required this.uid,
@@ -48,7 +52,23 @@ class UserModel {
     this.reviewedByName,
     this.reviewedById,
     this.reviewedAt,
+    this.isMemberPaid = false,
+    this.paidYears = const [],
+    this.lastPaidYear,
+    this.yearlyPayments = const {},
   });
+
+  /// Returns true if the user has a non-rejected payment recorded for [year].
+  bool hasPaidForYear(String year) {
+    if (year.trim().isEmpty) return false;
+    final key = year.trim();
+    final yearEntry = yearlyPayments[key];
+    if (yearEntry is Map &&
+        yearEntry['status']?.toString().toUpperCase() == 'REJECTED') {
+      return false;
+    }
+    return paidYears.contains(key);
+  }
 
   /// Returns a normalized list of all unique designations the user holds,
   /// taking both [designations] and comma-separated [designation] into account.
@@ -96,6 +116,10 @@ class UserModel {
     String? stateCommitteeRole,
     String? executiveCommitteeRole,
     String? zonalCommitteeRole,
+    bool? isMemberPaid,
+    List<String>? paidYears,
+    String? lastPaidYear,
+    Map<String, dynamic>? yearlyPayments,
     bool clearStateCommitteeRole = false,
     bool clearExecutiveCommitteeRole = false,
     bool clearZonalCommitteeRole = false,
@@ -122,6 +146,10 @@ class UserModel {
       reviewedByName: reviewedByName ?? this.reviewedByName,
       reviewedById: reviewedById ?? this.reviewedById,
       reviewedAt: reviewedAt ?? this.reviewedAt,
+      isMemberPaid: isMemberPaid ?? this.isMemberPaid,
+      paidYears: paidYears ?? this.paidYears,
+      lastPaidYear: lastPaidYear ?? this.lastPaidYear,
+      yearlyPayments: yearlyPayments ?? this.yearlyPayments,
     );
   }
 
@@ -153,6 +181,19 @@ class UserModel {
           .toList();
     }
 
+    final parsedPaidYears = (json['paidYears'] is List)
+        ? (json['paidYears'] as List)
+            .map((e) => e.toString().trim())
+            .where((e) => e.isNotEmpty)
+            .toList()
+        : const <String>[];
+
+    final parsedYearlyPayments = (json['yearlyPayments'] is Map)
+        ? Map<String, dynamic>.from(
+            _sanitizeJsonValue(json['yearlyPayments']) as Map,
+          )
+        : const <String, dynamic>{};
+
     return UserModel(
       uid: effectiveUid,
       name: json['name'] as String? ?? '',
@@ -175,6 +216,10 @@ class UserModel {
       reviewedByName: json['reviewedByName'] as String?,
       reviewedById: json['reviewedById'] as String?,
       reviewedAt: json['reviewedAt'] as String?,
+      isMemberPaid: json['isMemberPaid'] as bool? ?? false,
+      paidYears: parsedPaidYears,
+      lastPaidYear: json['lastPaidYear'] as String?,
+      yearlyPayments: parsedYearlyPayments,
     );
   }
 
@@ -207,7 +252,35 @@ class UserModel {
       'reviewedByName': reviewedByName,
       'reviewedById': reviewedById,
       'reviewedAt': reviewedAt,
+      'isMemberPaid': isMemberPaid,
+      'paidYears': paidYears,
+      'lastPaidYear': lastPaidYear,
+      'yearlyPayments': _sanitizeJsonValue(yearlyPayments),
     };
+  }
+
+  static dynamic _sanitizeJsonValue(dynamic value) {
+    if (value == null || value is num || value is String || value is bool) {
+      return value;
+    }
+    if (value is DateTime) {
+      return value.toIso8601String();
+    }
+    if (value is Map) {
+      return value.map(
+        (k, v) => MapEntry(k.toString(), _sanitizeJsonValue(v)),
+      );
+    }
+    if (value is List) {
+      return value.map(_sanitizeJsonValue).toList();
+    }
+    // Handle Firestore Timestamp without importing cloud_firestore directly
+    try {
+      final dt = (value as dynamic).toDate() as DateTime;
+      return dt.toIso8601String();
+    } catch (_) {
+      return value.toString();
+    }
   }
 
   @override

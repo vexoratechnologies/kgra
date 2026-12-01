@@ -6,6 +6,7 @@ import 'package:google_fonts/google_fonts.dart';
 import '../../../../core/routes/app_routes.dart';
 import '../providers/auth_provider.dart';
 import '../../../admin/presentation/providers/admin_provider.dart';
+import '../../../payment/data/models/payment_config_model.dart';
 import '../../../payment/presentation/providers/payment_provider.dart';
 
 /// UserSplashScreen loads the app state, checks auth session, and redirects.
@@ -91,7 +92,15 @@ class _UserSplashScreenState extends State<UserSplashScreen> with TickerProvider
     
     // Navigation routing logic based on session data
     if (authProvider.isAuthenticated) {
-      context.go(AppRoutes.home);
+      final gateStatus =
+          paymentProvider.evaluateGateStatusForUser(authProvider.currentUser);
+      if (gateStatus == PaymentGateStatus.blocked) {
+        context.go('${AppRoutes.paymentGate}?blocked=true');
+      } else if (gateStatus == PaymentGateStatus.warning) {
+        context.go(AppRoutes.paymentGate);
+      } else {
+        context.go(AppRoutes.home);
+      }
     } else if (authProvider.isPendingApproval) {
       context.go(AppRoutes.pending);
     } else {

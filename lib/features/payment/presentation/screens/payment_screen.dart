@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:go_router/go_router.dart';
+import 'package:http/http.dart' as http;
 import 'package:intl/intl.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 import 'package:provider/provider.dart';
@@ -10,51 +12,27 @@ import '../../../../core/theme/app_radius.dart';
 import '../../../../core/theme/app_spacing.dart';
 import '../../../../core/theme/app_text_style.dart';
 import '../../../../core/utils/app_snack_bar.dart';
+import '../../../../core/utils/file_download_helper.dart';
 import '../../../../core/widgets/compact_app_bar.dart';
+import '../../../auth/data/models/user_model.dart';
 import '../../../auth/presentation/providers/auth_provider.dart';
-import '../../data/models/payment_config_model.dart';
 import '../../data/models/payment_model.dart';
 import '../providers/payment_provider.dart';
+import 'payment_proof_upload_screen.dart';
 
 class PaymentScreen extends StatefulWidget {
-  const PaymentScreen({super.key});
+  final bool fromGate;
+
+  const PaymentScreen({super.key, this.fromGate = false});
 
   @override
   State<PaymentScreen> createState() => _PaymentScreenState();
 }
 
-class _PaymentScreenState extends State<PaymentScreen> with SingleTickerProviderStateMixin {
+class _PaymentScreenState extends State<PaymentScreen>
+    with SingleTickerProviderStateMixin {
   late TabController _tabController;
-
-  // Selected fee category
-  int _selectedPlanIndex = 0;
-
-  List<Map<String, dynamic>> _buildPlans(PaymentConfigModel config) => [
-    {
-      'title': config.membershipTitle,
-      'amount': config.annualMembershipAmount,
-      'purpose': config.membershipPurpose,
-      'description': config.membershipDescription,
-      'icon': LucideIcons.calendar,
-    },
-  ];
-
-  double _getPlanAmount(PaymentConfigModel config) {
-    final plans = _buildPlans(config);
-    if (_selectedPlanIndex >= 0 && _selectedPlanIndex < plans.length) {
-      final amt = plans[_selectedPlanIndex]['amount'];
-      if (amt is num) return amt.toDouble();
-    }
-    return config.annualMembershipAmount;
-  }
-
-  String _getPlanPurpose(PaymentConfigModel config) {
-    final plans = _buildPlans(config);
-    if (_selectedPlanIndex >= 0 && _selectedPlanIndex < plans.length) {
-      return (plans[_selectedPlanIndex]['purpose'] as String?) ?? config.membershipPurpose;
-    }
-    return config.membershipPurpose;
-  }
+  bool _isDownloadingQr = false;
 
   @override
   void initState() {
@@ -68,14 +46,60 @@ class _PaymentScreenState extends State<PaymentScreen> with SingleTickerProvider
     super.dispose();
   }
 
+  Future<void> _downloadQrImage(String qrUrl) async {
+    if (qrUrl.trim().isEmpty) return;
+    setState(() => _isDownloadingQr = true);
+    try {
+      final response = await http
+          .get(Uri.parse(qrUrl))
+          .timeout(const Duration(seconds: 15));
+      if (response.statusCode != 200) {
+        throw Exception('HTTP ${response.statusCode}');
+      }
+      final saved = await downloadFile(
+        bytes: response.bodyBytes,
+        fileName: 'KGRA_Payment_QR.jpg',
+        mimeType: 'image/jpeg',
+      );
+      if (mounted && saved != null) {
+        AppSnackBar.showSuccess(context, 'QR code ready to save/share.');
+      }
+    } catch (e) {
+      if (mounted) {
+        AppSnackBar.showError(context, 'Failed to download QR code: $e');
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _isDownloadingQr = false);
+      }
+    }
+  }
+
+  Future<void> _openProofUploadPage() async {
+    final submitted = await Navigator.of(context).push<bool>(
+      MaterialPageRoute(
+        builder: (_) => PaymentProofUploadScreen(fromGate: widget.fromGate),
+      ),
+    );
+    if (submitted == true && mounted) {
+      _tabController.animateTo(1);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final paymentProvider = context.watch<PaymentProvider>();
     final authProvider = context.watch<AuthProvider>();
     final user = authProvider.currentUser;
 
-    final isPaymentAllowed = paymentProvider.isPaymentAllowed;
     final isConfigLoaded = paymentProvider.isConfigLoaded;
+    final isPaymentAllowed = paymentProvider.isPaymentAllowed;
+    final currentYear = paymentProvider.config.currentPaymentYear;
+    final hasPaid = user?.hasPaidForYear(currentYear) ?? false;
+    final showStickyUploadBar = isConfigLoaded &&
+        (isPaymentAllowed || widget.fromGate) &&
+        !hasPaid &&
+        _tabController.index == 0;
 
     return Scaffold(
       backgroundColor: AppColors.brandBackground,
@@ -90,15 +114,98 @@ class _PaymentScreenState extends State<PaymentScreen> with SingleTickerProvider
           }
         },
       ),
+      bottomNavigationBar: showStickyUploadBar
+          ? SafeArea(
+              top: false,
+              child: Container(
+                margin: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+                padding: const EdgeInsets.all(14),
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.circular(AppRadius.lg),
+                  border: Border.all(
+                    color: AppColors.primary.withValues(alpha: 0.2),
+                  ),
+                  boxShadow: [
+                    BoxShadow(
+                      color: Colors.black.withValues(alpha: 0.12),
+                      blurRadius: 16,
+                      offset: const Offset(0, 4),
+                    ),
+                  ],
+                ),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
+                        const Icon(
+                          LucideIcons.info,
+                          size: 14,
+                          color: AppColors.primary,
+                        ),
+                        const SizedBox(width: 6),
+                        Flexible(
+                          child: Text(
+                            'Paid via QR? Upload screenshot to update & confirm payment',
+                            textAlign: TextAlign.center,
+                            style: AppTextStyle.bodySm(
+                              color: AppColors.onSurface,
+                            ).copyWith(
+                              fontSize: 12,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 10),
+                    SizedBox(
+                      width: double.infinity,
+                      child: ElevatedButton.icon(
+                        onPressed: _openProofUploadPage,
+                        icon: const Icon(
+                          LucideIcons.upload,
+                          color: Colors.white,
+                          size: 18,
+                        ),
+                        label: const Text(
+                          'Upload Payment Screenshot',
+                          style: TextStyle(
+                            fontSize: 15,
+                            fontWeight: FontWeight.bold,
+                            color: Colors.white,
+                            height: 1.2,
+                          ),
+                        ),
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: AppColors.primary,
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 16,
+                            vertical: 14,
+                          ),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(AppRadius.md),
+                          ),
+                          elevation: 0,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            )
+          : null,
       body: !isConfigLoaded
           ? const Center(
               child: CircularProgressIndicator(color: AppColors.primary),
             )
-          : !isPaymentAllowed
-              ? _buildReviewSafeView()
-              : Column(
+          : (!isPaymentAllowed && !widget.fromGate)
+          ? _buildReviewSafeView()
+          : Column(
               children: [
-                // Tab bar for Pay vs History
                 Container(
                   color: Colors.white,
                   child: TabBar(
@@ -107,10 +214,18 @@ class _PaymentScreenState extends State<PaymentScreen> with SingleTickerProvider
                     unselectedLabelColor: AppColors.secondary,
                     indicatorColor: AppColors.primary,
                     indicatorWeight: 3,
-                    labelStyle: AppTextStyle.labelMd().copyWith(fontWeight: FontWeight.bold),
+                    labelStyle: AppTextStyle.labelMd().copyWith(
+                      fontWeight: FontWeight.bold,
+                    ),
                     tabs: const [
-                      Tab(text: 'Pay Dues / Fees', icon: Icon(LucideIcons.creditCard, size: 18)),
-                      Tab(text: 'Payment History', icon: Icon(LucideIcons.history, size: 18)),
+                      Tab(
+                        text: 'Pay via QR',
+                        icon: Icon(LucideIcons.qrCode, size: 18),
+                      ),
+                      Tab(
+                        text: 'Payment History',
+                        icon: Icon(LucideIcons.history, size: 18),
+                      ),
                     ],
                   ),
                 ),
@@ -118,7 +233,7 @@ class _PaymentScreenState extends State<PaymentScreen> with SingleTickerProvider
                   child: TabBarView(
                     controller: _tabController,
                     children: [
-                      _buildPaymentForm(paymentProvider, user),
+                      _buildQrPaymentStep(paymentProvider, user),
                       _buildPaymentHistory(paymentProvider, user?.uid ?? ''),
                     ],
                   ),
@@ -128,98 +243,66 @@ class _PaymentScreenState extends State<PaymentScreen> with SingleTickerProvider
     );
   }
 
-  /// App Store Review Safe View (displayed when payment is toggled off, e.g. for iOS review)
   Widget _buildReviewSafeView() {
     return SingleChildScrollView(
       physics: const BouncingScrollPhysics(),
       padding: const EdgeInsets.all(AppSpacing.lg),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Container(
-            padding: const EdgeInsets.all(AppSpacing.xl),
-            decoration: BoxDecoration(
-              color: Colors.white,
-              borderRadius: BorderRadius.circular(AppRadius.lg),
-              border: Border.all(color: AppColors.outlineVariant),
-              boxShadow: [
-                BoxShadow(
-                  color: Colors.black.withValues(alpha: 0.04),
-                  blurRadius: 10,
-                  offset: const Offset(0, 4),
-                ),
-              ],
+      child: Container(
+        padding: const EdgeInsets.all(AppSpacing.xl),
+        decoration: BoxDecoration(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(AppRadius.lg),
+          border: Border.all(color: AppColors.outlineVariant),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: [
+            Container(
+              width: 64,
+              height: 64,
+              decoration: BoxDecoration(
+                color: AppColors.primary.withValues(alpha: 0.1),
+                shape: BoxShape.circle,
+              ),
+              child: const Icon(
+                LucideIcons.shieldCheck,
+                size: 32,
+                color: AppColors.primary,
+              ),
             ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.center,
-              children: [
-                Container(
-                  width: 64,
-                  height: 64,
-                  decoration: BoxDecoration(
-                    color: AppColors.primary.withValues(alpha: 0.1),
-                    shape: BoxShape.circle,
-                  ),
-                  child: const Icon(
-                    LucideIcons.shieldCheck,
-                    size: 32,
-                    color: AppColors.primary,
-                  ),
-                ),
-                const SizedBox(height: AppSpacing.md),
-                Text(
-                  'KGRA Membership Desk',
-                  style: AppTextStyle.headlineMd().copyWith(
-                    fontWeight: FontWeight.bold,
-                    color: AppColors.onSurface,
-                  ),
-                ),
-                const SizedBox(height: AppSpacing.sm),
-                Text(
-                  'Kerala Govt Radiographers Association',
-                  style: AppTextStyle.bodySm(color: AppColors.secondary),
-                ),
-                const Divider(height: 32),
-                Text(
-                  'Membership verification, renewals, and official state association records are managed through your designated District Committee executives or the state headquarters.',
-                  textAlign: TextAlign.center,
-                  style: AppTextStyle.bodyMd(color: AppColors.onSurface).copyWith(
-                    height: 1.5,
-                  ),
-                ),
-                const SizedBox(height: AppSpacing.lg),
-                Container(
-                  padding: const EdgeInsets.all(AppSpacing.md),
-                  decoration: BoxDecoration(
-                    color: AppColors.brandBackground,
-                    borderRadius: BorderRadius.circular(AppRadius.md),
-                    border: Border.all(color: AppColors.outlineVariant),
-                  ),
-                  child: Row(
-                    children: [
-                      const Icon(LucideIcons.info, color: AppColors.primary, size: 20),
-                      const SizedBox(width: AppSpacing.sm),
-                      Expanded(
-                        child: Text(
-                          'For membership inquiries, please consult your Zonal or State Committee representative.',
-                          style: AppTextStyle.bodySm(color: AppColors.secondary),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              ],
+            const SizedBox(height: AppSpacing.md),
+            Text(
+              'KGRA Membership Desk',
+              style: AppTextStyle.headlineMd().copyWith(
+                fontWeight: FontWeight.bold,
+                color: AppColors.onSurface,
+              ),
             ),
-          ),
-        ],
+            const Divider(height: 32),
+            Text(
+              'Membership verification, renewals, and official state association records are managed through your designated District Committee executives or the state headquarters.',
+              textAlign: TextAlign.center,
+              style: AppTextStyle.bodyMd(
+                color: AppColors.onSurface,
+              ).copyWith(height: 1.5),
+            ),
+          ],
+        ),
       ),
     );
   }
 
-  /// Payment Form View (displayed on Android or when remote switch is enabled)
-  Widget _buildPaymentForm(PaymentProvider provider, dynamic user) {
-    final plans = _buildPlans(provider.config);
-    final currentAmount = _getPlanAmount(provider.config);
+  Widget _buildQrPaymentStep(PaymentProvider provider, UserModel? user) {
+    final config = provider.config;
+    final currentYear = config.currentPaymentYear;
+    final hasPaid = user?.hasPaidForYear(currentYear) ?? false;
+    final yearMap = user?.yearlyPayments[currentYear];
+    final yearStatus = (yearMap is Map)
+        ? yearMap['status']?.toString().toUpperCase()
+        : null;
+    final rejectionReason = (yearMap is Map)
+        ? yearMap['rejectionReason']?.toString()
+        : null;
 
     return SingleChildScrollView(
       physics: const BouncingScrollPhysics(),
@@ -240,20 +323,17 @@ class _PaymentScreenState extends State<PaymentScreen> with SingleTickerProvider
                 end: Alignment.bottomRight,
               ),
               borderRadius: BorderRadius.circular(AppRadius.lg),
-              boxShadow: [
-                BoxShadow(
-                  color: AppColors.primary.withValues(alpha: 0.2),
-                  blurRadius: 10,
-                  offset: const Offset(0, 4),
-                ),
-              ],
             ),
             child: Row(
               children: [
                 CircleAvatar(
                   radius: 26,
                   backgroundColor: Colors.white.withValues(alpha: 0.2),
-                  child: const Icon(LucideIcons.user, color: Colors.white, size: 26),
+                  child: const Icon(
+                    LucideIcons.user,
+                    color: Colors.white,
+                    size: 26,
+                  ),
                 ),
                 const SizedBox(width: AppSpacing.md),
                 Expanded(
@@ -273,7 +353,7 @@ class _PaymentScreenState extends State<PaymentScreen> with SingleTickerProvider
                         style: AppTextStyle.bodySm(color: Colors.white70),
                       ),
                       Text(
-                        'Phone: ${user?.phoneNumber ?? 'N/A'}',
+                        'Year: $currentYear • Fee: ₹${config.annualMembershipAmount.toStringAsFixed(0)}',
                         style: AppTextStyle.bodySm(color: Colors.white70),
                       ),
                     ],
@@ -282,237 +362,213 @@ class _PaymentScreenState extends State<PaymentScreen> with SingleTickerProvider
               ],
             ),
           ),
-          const SizedBox(height: AppSpacing.lg),
+          const SizedBox(height: AppSpacing.md),
 
-          // Plan Selection Header
-          Text(
-            'Membership Fee',
-            style: AppTextStyle.bodyMd().copyWith(
-              fontWeight: FontWeight.bold,
-              color: AppColors.onSurface,
+          // Yearly Status Banner
+          if (hasPaid)
+            _StatusBanner(
+              color: const Color(0xFF10B981),
+              icon: LucideIcons.checkCircle2,
+              title: 'Paid for $currentYear (${yearStatus ?? "SUBMITTED"})',
+              subtitle: yearStatus == 'VERIFIED'
+                  ? 'Your annual membership payment has been verified by the admin.'
+                  : 'Your payment screenshot has been submitted and is active.',
+            )
+          else if (yearStatus == 'REJECTED')
+            _StatusBanner(
+              color: const Color(0xFFDC2626),
+              icon: LucideIcons.xCircle,
+              title: 'Previous Submission Rejected',
+              subtitle: (rejectionReason != null && rejectionReason.isNotEmpty)
+                  ? 'Reason: $rejectionReason. Please upload a valid payment screenshot.'
+                  : 'Please upload a valid payment screenshot for $currentYear.',
             ),
-          ),
-          const SizedBox(height: AppSpacing.sm),
 
-          // List of Plans
-          ...List.generate(plans.length, (index) {
-            final plan = plans[index];
-            final isSelected = _selectedPlanIndex == index;
-            final badge = plan['badge'] as String?;
+          if (hasPaid || yearStatus == 'REJECTED')
+            const SizedBox(height: AppSpacing.md),
 
-            return Padding(
-              padding: const EdgeInsets.only(bottom: AppSpacing.sm),
-              child: InkWell(
-                onTap: () {
-                  setState(() {
-                    _selectedPlanIndex = index;
-                  });
-                },
-                borderRadius: BorderRadius.circular(AppRadius.md),
-                child: AnimatedContainer(
-                  duration: const Duration(milliseconds: 200),
-                  padding: const EdgeInsets.all(AppSpacing.md),
+          // QR Code Card from Firestore PAYMENT_QR
+          StreamBuilder<PaymentQrConfigModel?>(
+            stream: provider.watchActiveQrConfig(),
+            builder: (context, snapshot) {
+              if (snapshot.connectionState == ConnectionState.waiting) {
+                return const Padding(
+                  padding: EdgeInsets.all(24),
+                  child: Center(child: CircularProgressIndicator()),
+                );
+              }
+
+              final qr = snapshot.data;
+              if (qr == null || !qr.isActive || qr.qrImageUrl.isEmpty) {
+                return Container(
+                  padding: const EdgeInsets.all(AppSpacing.lg),
                   decoration: BoxDecoration(
                     color: Colors.white,
-                    borderRadius: BorderRadius.circular(AppRadius.md),
-                    border: Border.all(
-                      color: isSelected ? AppColors.primary : AppColors.outlineVariant,
-                      width: isSelected ? 2 : 1,
-                    ),
-                    boxShadow: [
-                      if (isSelected)
-                        BoxShadow(
-                          color: AppColors.primary.withValues(alpha: 0.08),
-                          blurRadius: 8,
-                          offset: const Offset(0, 2),
-                        ),
-                    ],
+                    borderRadius: BorderRadius.circular(AppRadius.lg),
+                    border: Border.all(color: AppColors.outlineVariant),
                   ),
-                  child: Row(
+                  child: Column(
                     children: [
-                      Container(
-                        padding: const EdgeInsets.all(10),
-                        decoration: BoxDecoration(
-                          color: isSelected
-                              ? AppColors.primary.withValues(alpha: 0.1)
-                              : AppColors.brandBackground,
-                          shape: BoxShape.circle,
-                        ),
-                        child: Icon(
-                          plan['icon'] as IconData,
-                          color: isSelected ? AppColors.primary : AppColors.secondary,
-                          size: 22,
-                        ),
+                      const Icon(
+                        LucideIcons.qrCode,
+                        size: 48,
+                        color: AppColors.secondary,
                       ),
-                      const SizedBox(width: AppSpacing.md),
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Row(
-                              children: [
-                                Flexible(
-                                  child: Text(
-                                    plan['title'] as String,
-                                    style: AppTextStyle.bodySm().copyWith(
-                                      fontWeight: FontWeight.bold,
-                                      color: AppColors.onSurface,
-                                    ),
-                                    overflow: TextOverflow.ellipsis,
-                                  ),
-                                ),
-                                if (badge != null) ...[
-                                  const SizedBox(width: 6),
-                                  Container(
-                                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                                    decoration: BoxDecoration(
-                                      color: isSelected
-                                          ? AppColors.primary.withValues(alpha: 0.12)
-                                          : Colors.grey.withValues(alpha: 0.15),
-                                      borderRadius: BorderRadius.circular(4),
-                                    ),
-                                    child: Text(
-                                      badge,
-                                      style: TextStyle(
-                                        fontSize: 10,
-                                        fontWeight: FontWeight.bold,
-                                        color: isSelected ? AppColors.primary : AppColors.secondary,
-                                      ),
-                                    ),
-                                  ),
-                                ],
-                              ],
-                            ),
-                            const SizedBox(height: 2),
-                            Text(
-                              plan['description'] as String,
-                              style: AppTextStyle.bodySm(color: AppColors.secondary),
-                            ),
-                          ],
-                        ),
-                      ),
-                      const SizedBox(width: AppSpacing.sm),
+                      const SizedBox(height: AppSpacing.sm),
                       Text(
-                        '₹${((plan['amount'] as num?)?.toDouble() ?? 0.0).toStringAsFixed(0)}',
+                        'Payment QR Code Not Configured',
                         style: AppTextStyle.bodyMd().copyWith(
                           fontWeight: FontWeight.bold,
-                          color: isSelected ? AppColors.primary : AppColors.onSurface,
                         ),
+                      ),
+                      const SizedBox(height: 4),
+                      Text(
+                        'Please contact the state admin to configure the association QR code.',
+                        textAlign: TextAlign.center,
+                        style: AppTextStyle.bodySm(color: AppColors.secondary),
                       ),
                     ],
                   ),
+                );
+              }
+
+              return Container(
+                padding: const EdgeInsets.all(AppSpacing.lg),
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.circular(AppRadius.lg),
+                  border: Border.all(color: AppColors.outlineVariant),
                 ),
-              ),
-            );
-          }),
-
-          const SizedBox(height: AppSpacing.lg),
-
-          // Total & Pay Button
-          Container(
-            padding: const EdgeInsets.all(AppSpacing.md),
-            decoration: BoxDecoration(
-              color: Colors.white,
-              borderRadius: BorderRadius.circular(AppRadius.lg),
-              border: Border.all(color: AppColors.outlineVariant),
-            ),
-            child: Column(
-              children: [
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                child: Column(
                   children: [
-                    Text('Total Payable Amount:', style: AppTextStyle.bodyMd()),
                     Text(
-                      '₹${currentAmount.toStringAsFixed(0)}',
+                      'Scan & Pay ₹${config.annualMembershipAmount.toStringAsFixed(0)}',
                       style: AppTextStyle.headlineMd().copyWith(
                         fontWeight: FontWeight.bold,
                         color: AppColors.primary,
                       ),
                     ),
-                  ],
-                ),
-                const SizedBox(height: AppSpacing.md),
-                SizedBox(
-                  width: double.infinity,
-                  height: 52,
-                  child: ElevatedButton(
-                    onPressed: provider.isLoading
-                        ? null
-                        : () => _handlePayPressed(provider, user),
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: AppColors.primary,
-                      foregroundColor: Colors.white,
-                      elevation: 0,
-                      padding: EdgeInsets.zero,
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(AppRadius.md),
+                    if (qr.accountName.isNotEmpty) ...[
+                      const SizedBox(height: 4),
+                      Text(
+                        qr.accountName,
+                        textAlign: TextAlign.center,
+                        style: AppTextStyle.bodySm(color: AppColors.secondary),
                       ),
-                    ),
-                    child: provider.isLoading
-                        ? const SizedBox(
-                            width: 24,
-                            height: 24,
-                            child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2),
-                          )
-                        : const Center(
-                            child: Text(
-                              'Pay',
-                              style: TextStyle(
-                                fontSize: 16,
-                                fontWeight: FontWeight.bold,
-                                color: Colors.white,
-                                height: 1.0,
-                              ),
-                            ),
-                          ),
-                  ),
-                ),
-                const SizedBox(height: AppSpacing.xs),
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    const Icon(LucideIcons.shield, size: 12, color: AppColors.secondary),
-                    const SizedBox(width: 4),
-                    Flexible(
-                      child: Text(
-                        '100% Secure Payment • UPI, Cards & NetBanking',
-                        overflow: TextOverflow.ellipsis,
-                        style: AppTextStyle.bodySm(color: AppColors.secondary).copyWith(
-                          fontSize: 11,
+                    ],
+                    const SizedBox(height: AppSpacing.md),
+                    ClipRRect(
+                      borderRadius: BorderRadius.circular(AppRadius.md),
+                      child: Image.network(
+                        qr.qrImageUrl,
+                        height: 260,
+                        width: 260,
+                        fit: BoxFit.contain,
+                        errorBuilder: (_, __, ___) => Container(
+                          height: 180,
+                          width: 180,
+                          color: AppColors.brandBackground,
+                          child: const Icon(LucideIcons.imageOff, size: 40),
                         ),
                       ),
                     ),
+                    const SizedBox(height: AppSpacing.md),
+                    Wrap(
+                      spacing: 10,
+                      runSpacing: 10,
+                      alignment: WrapAlignment.center,
+                      children: [
+                        if (qr.upiId.isNotEmpty)
+                          InkWell(
+                            onTap: () {
+                              Clipboard.setData(ClipboardData(text: qr.upiId));
+                              AppSnackBar.showSuccess(
+                                context,
+                                'UPI ID copied: ${qr.upiId}',
+                              );
+                            },
+                            borderRadius: BorderRadius.circular(AppRadius.md),
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 14,
+                                vertical: 10,
+                              ),
+                              decoration: BoxDecoration(
+                                color: AppColors.brandBackground,
+                                borderRadius: BorderRadius.circular(
+                                  AppRadius.md,
+                                ),
+                                border: Border.all(
+                                  color: AppColors.outlineVariant,
+                                ),
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Text(
+                                    qr.upiId,
+                                    style: AppTextStyle.bodySm().copyWith(
+                                      fontWeight: FontWeight.bold,
+                                      fontFamily: 'monospace',
+                                    ),
+                                  ),
+                                  const SizedBox(width: 8),
+                                  const Icon(
+                                    LucideIcons.copy,
+                                    size: 16,
+                                    color: AppColors.primary,
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        OutlinedButton.icon(
+                          onPressed: _isDownloadingQr
+                              ? null
+                              : () => _downloadQrImage(qr.qrImageUrl),
+                          icon: _isDownloadingQr
+                              ? const SizedBox(
+                                  width: 16,
+                                  height: 16,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                  ),
+                                )
+                              : const Icon(LucideIcons.download, size: 16),
+                          label: Text(
+                            _isDownloadingQr ? 'Downloading...' : 'Download QR',
+                          ),
+                          style: OutlinedButton.styleFrom(
+                            foregroundColor: AppColors.primary,
+                            side: const BorderSide(color: AppColors.primary),
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 14,
+                              vertical: 10,
+                            ),
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(AppRadius.md),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                    if (qr.instructions.isNotEmpty) ...[
+                      const SizedBox(height: AppSpacing.md),
+                      Text(
+                        qr.instructions,
+                        textAlign: TextAlign.center,
+                        style: AppTextStyle.bodySm(
+                          color: AppColors.secondary,
+                        ).copyWith(height: 1.4),
+                      ),
+                    ],
                   ],
                 ),
-              ],
-            ),
+              );
+            },
           ),
         ],
       ),
-    );
-  }
-
-  void _handlePayPressed(PaymentProvider provider, dynamic user) {
-    final amount = _getPlanAmount(provider.config);
-    final purpose = _getPlanPurpose(provider.config);
-    provider.startPayment(
-      amount: amount,
-      userId: user?.uid ?? 'guest',
-      userName: user?.name ?? 'Member',
-      userPhone: user?.phoneNumber ?? '',
-      userEmail: '',
-      membershipId: user?.membershipId,
-      designation: user?.designation,
-      institution: user?.institution,
-      zone: user?.zone,
-      purpose: purpose,
-      onSuccess: () {
-        AppSnackBar.showSuccess(context, 'Payment completed successfully!');
-        _tabController.animateTo(1); // Switch to history tab
-      },
-      onError: (err) {
-        AppSnackBar.showError(context, err);
-      },
     );
   }
 
@@ -520,7 +576,10 @@ class _PaymentScreenState extends State<PaymentScreen> with SingleTickerProvider
   Widget _buildPaymentHistory(PaymentProvider provider, String userId) {
     if (userId.isEmpty) {
       return Center(
-        child: Text('Please log in to view payment history.', style: AppTextStyle.bodyMd()),
+        child: Text(
+          'Please log in to view payment history.',
+          style: AppTextStyle.bodyMd(),
+        ),
       );
     }
 
@@ -538,12 +597,21 @@ class _PaymentScreenState extends State<PaymentScreen> with SingleTickerProvider
             child: Column(
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
-                Icon(LucideIcons.receipt, size: 48, color: AppColors.secondary.withValues(alpha: 0.5)),
+                Icon(
+                  LucideIcons.receipt,
+                  size: 48,
+                  color: AppColors.secondary.withValues(alpha: 0.5),
+                ),
                 const SizedBox(height: AppSpacing.md),
-                Text('No payment records yet', style: AppTextStyle.bodyMd().copyWith(fontWeight: FontWeight.bold)),
+                Text(
+                  'No payment records yet',
+                  style: AppTextStyle.bodyMd().copyWith(
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
                 const SizedBox(height: AppSpacing.xs),
                 Text(
-                  'Your verified receipts will appear here.',
+                  'Your submitted payments will appear here.',
                   style: AppTextStyle.bodySm(color: AppColors.secondary),
                 ),
               ],
@@ -557,8 +625,19 @@ class _PaymentScreenState extends State<PaymentScreen> with SingleTickerProvider
           separatorBuilder: (_, __) => const SizedBox(height: AppSpacing.sm),
           itemBuilder: (context, index) {
             final payment = payments[index];
-            final dateStr = payment.verifiedAt != null
-                ? DateFormat('dd MMM yyyy, hh:mm a').format(payment.verifiedAt!)
+            final statusUpper = payment.status.toUpperCase();
+            final isRejected = statusUpper == 'REJECTED';
+            final isVerified = statusUpper == 'APPROVED' ||
+                statusUpper == 'VERIFIED' ||
+                statusUpper == 'SUCCESS';
+            final statusColor = isRejected
+                ? const Color(0xFFDC2626)
+                : isVerified
+                ? const Color(0xFF10B981)
+                : const Color(0xFFD97706);
+
+            final dateStr = payment.paidAt != null
+                ? DateFormat('dd MMM yyyy, hh:mm a').format(payment.paidAt!)
                 : 'Recent';
 
             return Container(
@@ -568,65 +647,179 @@ class _PaymentScreenState extends State<PaymentScreen> with SingleTickerProvider
                 borderRadius: BorderRadius.circular(AppRadius.md),
                 border: Border.all(color: AppColors.outlineVariant),
               ),
-              child: Row(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Container(
-                    padding: const EdgeInsets.all(10),
-                    decoration: BoxDecoration(
-                      color: const Color(0xFF10B981).withValues(alpha: 0.12),
-                      shape: BoxShape.circle,
-                    ),
-                    child: const Icon(LucideIcons.checkCircle2, color: Color(0xFF10B981), size: 20),
-                  ),
-                  const SizedBox(width: AppSpacing.md),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          payment.purposeLabel ?? payment.purpose.replaceAll('_', ' '),
-                          style: AppTextStyle.bodySm().copyWith(fontWeight: FontWeight.bold),
+                  Row(
+                    children: [
+                      Container(
+                        padding: const EdgeInsets.all(10),
+                        decoration: BoxDecoration(
+                          color: statusColor.withValues(alpha: 0.12),
+                          shape: BoxShape.circle,
                         ),
-                        if (payment.receiptNumber != null) ...[
-                          const SizedBox(height: 2),
-                          Text(
-                            'Receipt: ${payment.receiptNumber}',
-                            style: AppTextStyle.bodySm(color: AppColors.primary).copyWith(
-                              fontWeight: FontWeight.w600,
-                              fontSize: 11,
+                        child: Icon(
+                          isRejected
+                              ? LucideIcons.xCircle
+                              : isVerified
+                              ? LucideIcons.checkCircle2
+                              : LucideIcons.clock,
+                          color: statusColor,
+                          size: 20,
+                        ),
+                      ),
+                      const SizedBox(width: AppSpacing.md),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              payment.purposeLabel ??
+                                  'Annual Membership (${payment.paymentYear ?? payment.financialYear ?? ""})',
+                              style: AppTextStyle.bodySm().copyWith(
+                                fontWeight: FontWeight.bold,
+                              ),
                             ),
-                          ),
-                        ],
-                        const SizedBox(height: 2),
-                        Text(
-                          'ID: ${payment.paymentId} • ${payment.paymentMethod?.toUpperCase() ?? 'ONLINE'}',
-                          style: AppTextStyle.bodySm(color: AppColors.secondary).copyWith(
-                            fontFamily: 'monospace',
-                            fontSize: 10,
-                          ),
+                            const SizedBox(height: 2),
+                            Text(
+                              'Status: $statusUpper • $dateStr',
+                              style: AppTextStyle.bodySm(color: statusColor)
+                                  .copyWith(
+                                    fontSize: 11,
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                            ),
+                            if (payment.transactionRef != null &&
+                                payment.transactionRef!.isNotEmpty)
+                              Text(
+                                'Ref: ${payment.transactionRef}',
+                                style: AppTextStyle.bodySm(
+                                  color: AppColors.secondary,
+                                ).copyWith(fontSize: 11),
+                              ),
+                          ],
                         ),
-                        Text(
-                          dateStr,
-                          style: AppTextStyle.bodySm(color: AppColors.secondary).copyWith(
-                            fontSize: 11,
-                          ),
+                      ),
+                      Text(
+                        '₹${payment.amount.toStringAsFixed(0)}',
+                        style: AppTextStyle.bodyMd().copyWith(
+                          fontWeight: FontWeight.bold,
+                          color: AppColors.primary,
                         ),
-                      ],
-                    ),
+                      ),
+                    ],
                   ),
-                  Text(
-                    '₹${payment.amount.toStringAsFixed(0)}',
-                    style: AppTextStyle.bodyMd().copyWith(
-                      fontWeight: FontWeight.bold,
-                      color: AppColors.primary,
+                  if (isRejected &&
+                      payment.rejectionReason != null &&
+                      payment.rejectionReason!.isNotEmpty) ...[
+                    const SizedBox(height: 8),
+                    Text(
+                      'Rejection Reason: ${payment.rejectionReason}',
+                      style: AppTextStyle.bodySm(
+                        color: const Color(0xFFDC2626),
+                      ).copyWith(fontSize: 12),
                     ),
-                  ),
+                  ],
+                  if (payment.screenshotUrl != null &&
+                      payment.screenshotUrl!.isNotEmpty) ...[
+                    const SizedBox(height: 8),
+                    Align(
+                      alignment: Alignment.centerRight,
+                      child: TextButton.icon(
+                        onPressed: () => _showScreenshotPreview(
+                          context,
+                          payment.screenshotUrl!,
+                        ),
+                        icon: const Icon(LucideIcons.image, size: 16),
+                        label: const Text('View Screenshot'),
+                      ),
+                    ),
+                  ],
                 ],
               ),
             );
           },
         );
       },
+    );
+  }
+
+  void _showScreenshotPreview(BuildContext context, String url) {
+    showDialog(
+      context: context,
+      builder: (ctx) => Dialog(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            AppBar(
+              title: const Text('Payment Screenshot'),
+              automaticallyImplyLeading: false,
+              actions: [
+                IconButton(
+                  icon: const Icon(Icons.close),
+                  onPressed: () => Navigator.of(ctx).pop(),
+                ),
+              ],
+            ),
+            InteractiveViewer(
+              child: Image.network(url, fit: BoxFit.contain, height: 400),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _StatusBanner extends StatelessWidget {
+  final Color color;
+  final IconData icon;
+  final String title;
+  final String subtitle;
+
+  const _StatusBanner({
+    required this.color,
+    required this.icon,
+    required this.title,
+    required this.subtitle,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.all(AppSpacing.md),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.08),
+        borderRadius: BorderRadius.circular(AppRadius.md),
+        border: Border.all(color: color.withValues(alpha: 0.3)),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(icon, color: color, size: 22),
+          const SizedBox(width: AppSpacing.sm),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  title,
+                  style: AppTextStyle.bodySm(
+                    color: color,
+                  ).copyWith(fontWeight: FontWeight.bold),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  subtitle,
+                  style: AppTextStyle.bodySm(
+                    color: AppColors.onSurface,
+                  ).copyWith(fontSize: 12),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
     );
   }
 }
