@@ -1,15 +1,19 @@
+import 'dart:typed_data';
 import 'package:flutter/material.dart';
+import 'package:http/http.dart' as http;
 import 'package:provider/provider.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../../core/theme/app_radius.dart';
 import '../../../../core/theme/app_spacing.dart';
 import '../../../../core/theme/app_text_style.dart';
+import '../../../../core/utils/file_download_helper.dart';
 import '../../../../core/widgets/app_pdf_viewer_screen.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:go_router/go_router.dart';
 import '../../../../core/routes/app_routes.dart';
 import '../../../../core/widgets/compact_app_bar.dart';
 import '../../../../core/utils/app_date_formatter.dart';
+import '../../data/models/form_circular_model.dart';
 import '../providers/forms_circulars_provider.dart';
 
 class FormsCircularsScreen extends StatefulWidget {
@@ -20,12 +24,19 @@ class FormsCircularsScreen extends StatefulWidget {
 }
 
 class _FormsCircularsScreenState extends State<FormsCircularsScreen> {
+  static const int _pageSize = 20;
+
   final TextEditingController _searchController = TextEditingController();
+  final ScrollController _scrollController = ScrollController();
   String _searchQuery = '';
+  int _visibleCount = _pageSize;
+  int _totalFilteredCount = 0;
+  final Set<String> _downloadingIds = {};
 
   @override
   void initState() {
     super.initState();
+    _scrollController.addListener(_onScroll);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       context.read<FormsCircularsProvider>().fetchAllForms();
     });
@@ -33,8 +44,116 @@ class _FormsCircularsScreenState extends State<FormsCircularsScreen> {
 
   @override
   void dispose() {
+    _scrollController.removeListener(_onScroll);
+    _scrollController.dispose();
     _searchController.dispose();
     super.dispose();
+  }
+
+  void _onScroll() {
+    if (!_scrollController.hasClients) return;
+    if (_scrollController.position.pixels >=
+            _scrollController.position.maxScrollExtent - 200 &&
+        _visibleCount < _totalFilteredCount) {
+      setState(() {
+        _visibleCount = (_visibleCount + _pageSize).clamp(0, _totalFilteredCount);
+      });
+    }
+  }
+
+  void _loadMore() {
+    if (_visibleCount >= _totalFilteredCount) return;
+    setState(() {
+      _visibleCount = (_visibleCount + _pageSize).clamp(0, _totalFilteredCount);
+    });
+  }
+
+  String _resolvePdfFileName(FormCircularModel form) {
+    final raw = form.pdfName.trim();
+    if (raw.isNotEmpty) {
+      return raw.toLowerCase().endsWith('.pdf') ? raw : '$raw.pdf';
+    }
+    final sanitized = form.title
+        .replaceAll(RegExp(r'[^\w\s-]'), '')
+        .trim()
+        .replaceAll(RegExp(r'\s+'), '_');
+    return '${sanitized.isEmpty ? 'form_circular' : sanitized}.pdf';
+  }
+
+  Future<void> _downloadForm(FormCircularModel form) async {
+    if (_downloadingIds.contains(form.id)) return;
+
+    final pdfUrl = form.pdfUrl.trim();
+    final externalUrl = form.externalUrl?.trim() ?? '';
+
+    if (pdfUrl.isEmpty && externalUrl.isNotEmpty) {
+      final uri = Uri.parse(externalUrl);
+      if (await canLaunchUrl(uri)) {
+        await launchUrl(uri, mode: LaunchMode.externalApplication);
+      } else if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Could not open $externalUrl')),
+        );
+      }
+      return;
+    }
+
+    if (pdfUrl.isEmpty) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('No document available to download')),
+        );
+      }
+      return;
+    }
+
+    setState(() => _downloadingIds.add(form.id));
+    try {
+      Uint8List? bytes =
+          await context.read<FormsCircularsProvider>().downloadPdf(form);
+
+      if (bytes == null && !pdfUrl.startsWith('mock://')) {
+        final response = await http
+            .get(Uri.parse(pdfUrl))
+            .timeout(const Duration(seconds: 30));
+        if (response.statusCode == 200) {
+          bytes = response.bodyBytes;
+        }
+      }
+
+      if (bytes == null || bytes.isEmpty) {
+        throw Exception('Unable to download PDF bytes');
+      }
+
+      final fileName = _resolvePdfFileName(form);
+      final saved = await downloadFile(
+        bytes: bytes,
+        fileName: fileName,
+        mimeType: 'application/pdf',
+      );
+
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              saved != null
+                  ? 'Downloaded $fileName'
+                  : 'Download cancelled or failed',
+            ),
+          ),
+        );
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('Failed to download PDF: $e')),
+        );
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _downloadingIds.remove(form.id));
+      }
+    }
   }
 
   @override
@@ -45,6 +164,9 @@ class _FormsCircularsScreenState extends State<FormsCircularsScreen> {
       return f.title.toLowerCase().contains(_searchQuery.toLowerCase()) ||
           (f.circularNumber?.toLowerCase().contains(_searchQuery.toLowerCase()) ?? false);
     }).toList();
+    _totalFilteredCount = filteredForms.length;
+    final visibleForms = filteredForms.take(_visibleCount).toList();
+    final hasMore = visibleForms.length < filteredForms.length;
 
     return Scaffold(
       backgroundColor: AppColors.brandBackground,
@@ -69,7 +191,10 @@ class _FormsCircularsScreenState extends State<FormsCircularsScreen> {
               color: Colors.white,
               child: TextField(
                 controller: _searchController,
-                onChanged: (v) => setState(() => _searchQuery = v),
+                onChanged: (v) => setState(() {
+                  _searchQuery = v;
+                  _visibleCount = _pageSize;
+                }),
                 decoration: InputDecoration(
                   hintText: 'Search forms or circulars by title or number...',
                   prefixIcon: const Icon(Icons.search),
@@ -102,10 +227,26 @@ class _FormsCircularsScreenState extends State<FormsCircularsScreen> {
                               ),
                             )
                           : ListView.builder(
+                              controller: _scrollController,
                               padding: const EdgeInsets.all(AppSpacing.md),
-                              itemCount: filteredForms.length,
+                              itemCount: visibleForms.length + (hasMore ? 1 : 0),
                               itemBuilder: (context, index) {
-                                final f = filteredForms[index];
+                                if (index == visibleForms.length) {
+                                  return Padding(
+                                    padding: const EdgeInsets.symmetric(vertical: AppSpacing.md),
+                                    child: Center(
+                                      child: OutlinedButton.icon(
+                                        onPressed: _loadMore,
+                                        icon: const Icon(Icons.expand_more),
+                                        label: Text(
+                                          'Load More (${filteredForms.length - visibleForms.length} remaining)',
+                                        ),
+                                      ),
+                                    ),
+                                  );
+                                }
+                                final f = visibleForms[index];
+                                final isDownloading = _downloadingIds.contains(f.id);
                                 return Container(
                                   margin: const EdgeInsets.only(bottom: AppSpacing.md),
                                   decoration: BoxDecoration(
@@ -143,7 +284,31 @@ class _FormsCircularsScreenState extends State<FormsCircularsScreen> {
                                         style: const TextStyle(fontSize: 12, color: Colors.grey),
                                       ),
                                     ),
-                                    trailing: const Icon(Icons.chevron_right),
+                                    trailing: Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        IconButton(
+                                          tooltip: 'Download',
+                                          onPressed: isDownloading
+                                              ? null
+                                              : () => _downloadForm(f),
+                                          icon: isDownloading
+                                              ? const SizedBox(
+                                                  width: 18,
+                                                  height: 18,
+                                                  child: CircularProgressIndicator(
+                                                    strokeWidth: 2,
+                                                    color: AppColors.brandPrimary,
+                                                  ),
+                                                )
+                                              : const Icon(
+                                                  Icons.download_outlined,
+                                                  color: AppColors.brandPrimary,
+                                                ),
+                                        ),
+                                        const Icon(Icons.chevron_right),
+                                      ],
+                                    ),
                                     onTap: () async {
                                       if (f.externalUrl != null && f.externalUrl!.trim().isNotEmpty) {
                                         final uri = Uri.parse(f.externalUrl!.trim());

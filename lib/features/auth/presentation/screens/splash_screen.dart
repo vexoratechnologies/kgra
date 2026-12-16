@@ -6,6 +6,7 @@ import 'package:google_fonts/google_fonts.dart';
 import '../../../../core/routes/app_routes.dart';
 import '../providers/auth_provider.dart';
 import '../../../admin/presentation/providers/admin_provider.dart';
+import '../../../ads/presentation/providers/ad_provider.dart';
 import '../../../payment/data/models/payment_config_model.dart';
 import '../../../payment/presentation/providers/payment_provider.dart';
 
@@ -66,7 +67,26 @@ class _UserSplashScreenState extends State<UserSplashScreen> with TickerProvider
     final paymentProvider = context.read<PaymentProvider>();
     final checkPaymentFuture = paymentProvider.waitForConfig();
 
-    await Future.wait([checkAdminFuture, checkAuthFuture, checkPaymentFuture]);
+    final adProvider = context.read<AdProvider>();
+    final fetchAdsFuture = adProvider.fetchAds().then((_) async {
+      if (!mounted) return;
+      await Future.wait(
+        adProvider.adsList
+            .where((ad) => ad.imageUrl.trim().isNotEmpty)
+            .map(
+              (ad) => precacheImage(NetworkImage(ad.imageUrl), context)
+                  .timeout(const Duration(seconds: 2))
+                  .catchError((_) {}),
+            ),
+      );
+    }).catchError((_) {});
+
+    await Future.wait([
+      checkAdminFuture,
+      checkAuthFuture,
+      checkPaymentFuture,
+      fetchAdsFuture,
+    ]);
 
     // Ensure splash screen brand exposure of at least 2500ms
     final elapsed = DateTime.now().difference(startTime);

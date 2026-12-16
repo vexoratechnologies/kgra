@@ -1902,23 +1902,22 @@ class _SuperAdminDashboardState extends State<SuperAdminDashboard> {
     }).toList();
 
     // Stats
-    final successfulPayments = allPayments
-        .where((p) => p.status.toUpperCase() == 'SUCCESS')
-        .toList();
+    final successfulPayments = allPayments.where((p) {
+      final s = p.status.toUpperCase();
+      return s == 'APPROVED' || s == 'VERIFIED' || s == 'SUCCESS';
+    }).toList();
     final totalCollections = successfulPayments.fold<double>(
       0.0,
       (sum, p) => sum + p.amount,
     );
-    final pendingCount = allPayments
-        .where((p) => p.status.toUpperCase() == 'INITIATED')
-        .length;
-    final failedCount = allPayments
-        .where(
-          (p) =>
-              p.status.toUpperCase() == 'FAILED' ||
-              p.status.toUpperCase() == 'CANCELLED',
-        )
-        .length;
+    final pendingCount = allPayments.where((p) {
+      final s = p.status.toUpperCase();
+      return s == 'PENDING' || s == 'SUBMITTED' || s == 'INITIATED';
+    }).length;
+    final failedCount = allPayments.where((p) {
+      final s = p.status.toUpperCase();
+      return s == 'REJECTED' || s == 'FAILED' || s == 'CANCELLED';
+    }).length;
 
     // Available Zones
     final Set<String> zonesSet = {'All Zones'};
@@ -2108,21 +2107,21 @@ class _SuperAdminDashboardState extends State<SuperAdminDashboard> {
                     ),
                     const SizedBox(width: 8),
                     _buildPaymentMiniStat(
-                      title: 'Successful',
+                      title: 'Approved',
                       value: successfulPayments.length.toString(),
                       color: Colors.green,
                       icon: Icons.check_circle,
                     ),
                     const SizedBox(width: 8),
                     _buildPaymentMiniStat(
-                      title: 'Initiated / Pending',
+                      title: 'Pending Approval',
                       value: pendingCount.toString(),
                       color: Colors.orange,
                       icon: Icons.hourglass_empty,
                     ),
                     const SizedBox(width: 8),
                     _buildPaymentMiniStat(
-                      title: 'Failed / Cancelled',
+                      title: 'Rejected / Failed',
                       value: failedCount.toString(),
                       color: Colors.red,
                       icon: Icons.error_outline,
@@ -2224,6 +2223,10 @@ class _SuperAdminDashboardState extends State<SuperAdminDashboard> {
                             child: Text('All Statuses'),
                           ),
                           DropdownMenuItem(
+                            value: 'PENDING',
+                            child: Text('PENDING'),
+                          ),
+                          DropdownMenuItem(
                             value: 'APPROVED',
                             child: Text('APPROVED'),
                           ),
@@ -2283,7 +2286,8 @@ class _SuperAdminDashboardState extends State<SuperAdminDashboard> {
                         statusUpper == 'APPROVED';
                     final isPending =
                         statusUpper == 'INITIATED' ||
-                        statusUpper == 'SUBMITTED';
+                        statusUpper == 'SUBMITTED' ||
+                        statusUpper == 'PENDING';
                     final statusColor = isSuccess
                         ? Colors.green
                         : isPending
@@ -2477,6 +2481,125 @@ class _SuperAdminDashboardState extends State<SuperAdminDashboard> {
                                   ),
                                 ],
                               ),
+                              if (p.screenshotUrl != null &&
+                                  p.screenshotUrl!.isNotEmpty) ...[
+                                const SizedBox(width: 12),
+                                GestureDetector(
+                                  onTap: () =>
+                                      _showPaymentDetailsModal(context, p),
+                                  child: ClipRRect(
+                                    borderRadius: BorderRadius.circular(8),
+                                    child: Image.network(
+                                      p.screenshotUrl!,
+                                      width: 48,
+                                      height: 48,
+                                      fit: BoxFit.cover,
+                                      errorBuilder: (_, __, ___) => Container(
+                                        width: 48,
+                                        height: 48,
+                                        color: Colors.grey.shade100,
+                                        child: const Icon(
+                                          Icons.image_not_supported,
+                                          size: 20,
+                                          color: Colors.grey,
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ],
+                              if (p.paymentMethod == 'QR_UPI' &&
+                                  p.userId != null &&
+                                  p.userId!.isNotEmpty &&
+                                  statusUpper != 'REJECTED') ...[
+                                const SizedBox(width: 10),
+                                if (isPending) ...[
+                                  ElevatedButton(
+                                    style: ElevatedButton.styleFrom(
+                                      backgroundColor: Colors.green,
+                                      foregroundColor: Colors.white,
+                                      elevation: 0,
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 12,
+                                        vertical: 10,
+                                      ),
+                                      shape: RoundedRectangleBorder(
+                                        borderRadius: BorderRadius.circular(8),
+                                      ),
+                                    ),
+                                    onPressed: () => context
+                                        .read<PaymentProvider>()
+                                        .reviewManualPayment(
+                                          paymentId: p.paymentId,
+                                          userId: p.userId!,
+                                          paymentYear:
+                                              p.paymentYear ??
+                                              p.financialYear ??
+                                              '',
+                                          newStatus: 'APPROVED',
+                                          reviewedBy: 'Super Admin',
+                                        ),
+                                    child: const Text(
+                                      'Approve',
+                                      style: TextStyle(
+                                        fontWeight: FontWeight.bold,
+                                        fontSize: 12,
+                                      ),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 6),
+                                  OutlinedButton(
+                                    style: OutlinedButton.styleFrom(
+                                      foregroundColor: Colors.red,
+                                      side: const BorderSide(color: Colors.red),
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 10,
+                                        vertical: 10,
+                                      ),
+                                      shape: RoundedRectangleBorder(
+                                        borderRadius: BorderRadius.circular(8),
+                                      ),
+                                    ),
+                                    onPressed: () => _confirmRejectOrRevoke(
+                                      context,
+                                      p,
+                                      isRevoke: false,
+                                    ),
+                                    child: const Text(
+                                      'Reject',
+                                      style: TextStyle(
+                                        fontWeight: FontWeight.bold,
+                                        fontSize: 12,
+                                      ),
+                                    ),
+                                  ),
+                                ] else
+                                  OutlinedButton(
+                                    style: OutlinedButton.styleFrom(
+                                      foregroundColor: Colors.red,
+                                      side: const BorderSide(color: Colors.red),
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 10,
+                                        vertical: 10,
+                                      ),
+                                      shape: RoundedRectangleBorder(
+                                        borderRadius: BorderRadius.circular(8),
+                                      ),
+                                    ),
+                                    onPressed: () => _confirmRejectOrRevoke(
+                                      context,
+                                      p,
+                                      isRevoke: true,
+                                    ),
+                                    child: const Text(
+                                      'Revoke',
+                                      style: TextStyle(
+                                        fontWeight: FontWeight.bold,
+                                        fontSize: 12,
+                                      ),
+                                    ),
+                                  ),
+                              ],
                             ],
                           ),
                         ),
@@ -2595,176 +2718,237 @@ class _SuperAdminDashboardState extends State<SuperAdminDashboard> {
                 child: ListView(
                   padding: const EdgeInsets.all(20),
                   children: [
-                    _buildPaymentDetailRow('Member Name', p.userName ?? '-'),
-                    _buildPaymentDetailRow(
-                      'Membership ID',
-                      p.membershipId ?? '-',
-                    ),
-                    _buildPaymentDetailRow('Phone Number', p.userPhone ?? '-'),
-                    _buildPaymentDetailRow('Email', p.userEmail ?? '-'),
-                    _buildPaymentDetailRow('Zone', p.zone ?? '-'),
-                    _buildPaymentDetailRow('Designation', p.designation ?? '-'),
-                    _buildPaymentDetailRow('Institution', p.institution ?? '-'),
-                    const Divider(height: 24),
-                    _buildPaymentDetailRow(
-                      'Amount',
-                      '₹${p.amount.toStringAsFixed(2)} (${p.currency})',
-                    ),
-                    _buildPaymentDetailRow('Status', p.status.toUpperCase()),
-                    _buildPaymentDetailRow('Payment ID', p.paymentId),
-                    _buildPaymentDetailRow('Order ID', p.orderId),
-                    _buildPaymentDetailRow(
-                      'Receipt Number',
-                      p.receiptNumber ?? '-',
-                    ),
-                    _buildPaymentDetailRow(
-                      'Payment Method',
-                      p.paymentMethod?.toUpperCase() ?? '-',
-                    ),
-                    _buildPaymentDetailRow(
-                      'Purpose',
-                      p.purposeLabel ?? p.purpose,
-                    ),
-                    _buildPaymentDetailRow(
-                      'Financial Year',
-                      p.financialYear ?? '-',
-                    ),
-                    _buildPaymentDetailRow(
-                      'Payment Year',
-                      p.paymentYear ?? '-',
-                    ),
-                    if (p.transactionRef != null &&
-                        p.transactionRef!.isNotEmpty)
-                      _buildPaymentDetailRow(
-                        'Transaction Ref',
-                        p.transactionRef!,
-                      ),
-                    if (p.rejectionReason != null &&
-                        p.rejectionReason!.isNotEmpty)
-                      _buildPaymentDetailRow(
-                        'Rejection Reason',
-                        p.rejectionReason!,
-                      ),
-                    _buildPaymentDetailRow('Platform', p.platform ?? '-'),
-                    if (p.paidAt != null)
-                      _buildPaymentDetailRow(
-                        'Paid At',
-                        DateFormat('dd MMM yyyy, hh:mm a').format(p.paidAt!),
-                      ),
-                    if (p.verifiedAt != null)
-                      _buildPaymentDetailRow(
-                        'Verified At',
-                        DateFormat(
-                          'dd MMM yyyy, hh:mm a',
-                        ).format(p.verifiedAt!),
-                      ),
                     if (p.screenshotUrl != null &&
                         p.screenshotUrl!.isNotEmpty) ...[
-                      const Divider(height: 24),
                       const Text(
-                        'Payment Screenshot Proof',
+                        'Payment Screenshot',
                         style: TextStyle(
                           fontWeight: FontWeight.bold,
                           fontSize: 14,
                           color: AppColors.brandSecondary,
                         ),
                       ),
-                      const SizedBox(height: 10),
-                      ClipRRect(
-                        borderRadius: AppRadius.borderMd,
-                        child: Image.network(
-                          p.screenshotUrl!,
-                          height: 260,
-                          fit: BoxFit.contain,
-                          errorBuilder: (_, __, ___) => const Padding(
-                            padding: EdgeInsets.all(16),
-                            child: Text('Failed to load screenshot image.'),
-                          ),
+                      const SizedBox(height: 8),
+                      Container(
+                        decoration: BoxDecoration(
+                          color: Colors.grey.shade50,
+                          borderRadius: AppRadius.borderMd,
+                          border: Border.all(color: Colors.grey.shade200),
                         ),
-                      ),
-                    ],
-                    if (p.paymentMethod == 'QR_UPI' &&
-                        p.userId != null &&
-                        p.userId!.isNotEmpty &&
-                        p.status.toUpperCase() != 'REJECTED') ...[
-                      const SizedBox(height: 16),
-                      SizedBox(
-                        width: double.infinity,
-                        child: OutlinedButton.icon(
-                          style: OutlinedButton.styleFrom(
-                            side: const BorderSide(color: Colors.red),
-                            padding: const EdgeInsets.symmetric(vertical: 14),
-                          ),
-                          onPressed: () async {
-                            final reasonCtrl = TextEditingController();
-                            final confirm = await showDialog<bool>(
-                              context: context,
-                              builder: (dCtx) => AlertDialog(
-                                title: const Text('Revoke Payment Approval'),
-                                content: TextField(
-                                  controller: reasonCtrl,
-                                  decoration: const InputDecoration(
-                                    labelText: 'Reason for Revoking',
-                                    hintText:
-                                        'e.g. Invalid or unclear screenshot',
-                                  ),
-                                ),
-                                actions: [
-                                  TextButton(
-                                    onPressed: () =>
-                                        Navigator.pop(dCtx, false),
-                                    child: const Text('Cancel'),
-                                  ),
-                                  ElevatedButton(
-                                    style: ElevatedButton.styleFrom(
-                                      backgroundColor: Colors.red,
-                                    ),
-                                    onPressed: () =>
-                                        Navigator.pop(dCtx, true),
-                                    child: const Text(
-                                      'Revoke',
-                                      style: TextStyle(color: Colors.white),
-                                    ),
-                                  ),
-                                ],
+                        child: ClipRRect(
+                          borderRadius: AppRadius.borderMd,
+                          child: InteractiveViewer(
+                            child: Image.network(
+                              p.screenshotUrl!,
+                              height: 240,
+                              fit: BoxFit.contain,
+                              errorBuilder: (_, __, ___) => const Padding(
+                                padding: EdgeInsets.all(16),
+                                child: Text('Failed to load screenshot image.'),
                               ),
-                            );
-                            if (confirm == true && context.mounted) {
-                              await context
-                                  .read<PaymentProvider>()
-                                  .reviewManualPayment(
-                                    paymentId: p.paymentId,
-                                    userId: p.userId!,
-                                    paymentYear:
-                                        p.paymentYear ??
-                                        p.financialYear ??
-                                        '',
-                                    newStatus: 'REJECTED',
-                                    rejectionReason: reasonCtrl.text.trim(),
-                                    reviewedBy: 'Super Admin',
-                                  );
-                              if (ctx.mounted) Navigator.pop(ctx);
-                            }
-                          },
-                          icon: const Icon(Icons.block, color: Colors.red),
-                          label: const Text(
-                            'Revoke Payment',
-                            style: TextStyle(
-                              color: Colors.red,
-                              fontWeight: FontWeight.bold,
                             ),
                           ),
                         ),
                       ),
+                      const Divider(height: 24),
                     ],
+                    _buildPaymentDetailRow('Member Name', p.userName ?? '-'),
+                    _buildPaymentDetailRow(
+                      'Membership ID',
+                      p.membershipId ?? '-',
+                    ),
+                    _buildPaymentDetailRow('Phone', p.userPhone ?? '-'),
+                    _buildPaymentDetailRow('Zone', p.zone ?? '-'),
+                    _buildPaymentDetailRow(
+                      'Year',
+                      p.paymentYear ?? p.financialYear ?? '-',
+                    ),
+                    _buildPaymentDetailRow(
+                      'Amount',
+                      '₹${p.amount.toStringAsFixed(0)}',
+                    ),
+                    _buildPaymentDetailRow('Status', p.status.toUpperCase()),
+                    if (p.transactionRef != null &&
+                        p.transactionRef!.isNotEmpty)
+                      _buildPaymentDetailRow('UTR / Ref', p.transactionRef!),
+                    if (p.rejectionReason != null &&
+                        p.rejectionReason!.isNotEmpty)
+                      _buildPaymentDetailRow(
+                        'Rejection Reason',
+                        p.rejectionReason!,
+                      ),
+                    if (p.paidAt != null)
+                      _buildPaymentDetailRow(
+                        'Submitted',
+                        DateFormat('dd MMM yyyy, hh:mm a').format(p.paidAt!),
+                      ),
                   ],
                 ),
               ),
+              if (p.paymentMethod == 'QR_UPI' &&
+                  p.userId != null &&
+                  p.userId!.isNotEmpty &&
+                  p.status.toUpperCase() != 'REJECTED')
+                Container(
+                  padding: const EdgeInsets.fromLTRB(20, 12, 20, 20),
+                  decoration: BoxDecoration(
+                    color: Colors.white,
+                    border: Border(
+                      top: BorderSide(color: Colors.grey.shade200),
+                    ),
+                  ),
+                  child: (p.status.toUpperCase() == 'PENDING' ||
+                          p.status.toUpperCase() == 'SUBMITTED')
+                      ? Row(
+                          children: [
+                            Expanded(
+                              child: OutlinedButton.icon(
+                                style: OutlinedButton.styleFrom(
+                                  side: const BorderSide(color: Colors.red),
+                                  padding: const EdgeInsets.symmetric(
+                                    vertical: 14,
+                                  ),
+                                ),
+                                onPressed: () => _confirmRejectOrRevoke(
+                                  context,
+                                  p,
+                                  isRevoke: false,
+                                  onDone: () {
+                                    if (ctx.mounted) Navigator.pop(ctx);
+                                  },
+                                ),
+                                icon: const Icon(
+                                  Icons.close,
+                                  color: Colors.red,
+                                ),
+                                label: const Text(
+                                  'Reject',
+                                  style: TextStyle(
+                                    color: Colors.red,
+                                    fontWeight: FontWeight.bold,
+                                  ),
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: ElevatedButton.icon(
+                                style: ElevatedButton.styleFrom(
+                                  backgroundColor: Colors.green,
+                                  padding: const EdgeInsets.symmetric(
+                                    vertical: 14,
+                                  ),
+                                ),
+                                onPressed: () async {
+                                  await context
+                                      .read<PaymentProvider>()
+                                      .reviewManualPayment(
+                                        paymentId: p.paymentId,
+                                        userId: p.userId!,
+                                        paymentYear:
+                                            p.paymentYear ??
+                                            p.financialYear ??
+                                            '',
+                                        newStatus: 'APPROVED',
+                                        reviewedBy: 'Super Admin',
+                                      );
+                                  if (ctx.mounted) Navigator.pop(ctx);
+                                },
+                                icon: const Icon(
+                                  Icons.check,
+                                  color: Colors.white,
+                                ),
+                                label: const Text(
+                                  'Approve Payment',
+                                  style: TextStyle(
+                                    color: Colors.white,
+                                    fontWeight: FontWeight.bold,
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ],
+                        )
+                      : SizedBox(
+                          width: double.infinity,
+                          child: OutlinedButton.icon(
+                            style: OutlinedButton.styleFrom(
+                              side: const BorderSide(color: Colors.red),
+                              padding: const EdgeInsets.symmetric(vertical: 14),
+                            ),
+                            onPressed: () => _confirmRejectOrRevoke(
+                              context,
+                              p,
+                              isRevoke: true,
+                              onDone: () {
+                                if (ctx.mounted) Navigator.pop(ctx);
+                              },
+                            ),
+                            icon: const Icon(Icons.block, color: Colors.red),
+                            label: const Text(
+                              'Revoke Payment',
+                              style: TextStyle(
+                                color: Colors.red,
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
+                          ),
+                        ),
+                ),
             ],
           ),
         );
       },
     );
+  }
+
+  Future<void> _confirmRejectOrRevoke(
+    BuildContext context,
+    PaymentTransactionModel p, {
+    required bool isRevoke,
+    VoidCallback? onDone,
+  }) async {
+    final reasonCtrl = TextEditingController();
+    final confirm = await showDialog<bool>(
+      context: context,
+      builder: (dCtx) => AlertDialog(
+        title: Text(
+          isRevoke ? 'Revoke Payment Approval' : 'Reject Payment Proof',
+        ),
+        content: TextField(
+          controller: reasonCtrl,
+          decoration: InputDecoration(
+            labelText: isRevoke ? 'Reason for Revoking' : 'Rejection Reason',
+            hintText: 'e.g. Blurry or invalid screenshot',
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dCtx, false),
+            child: const Text('Cancel'),
+          ),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(backgroundColor: Colors.red),
+            onPressed: () => Navigator.pop(dCtx, true),
+            child: Text(
+              isRevoke ? 'Revoke' : 'Reject',
+              style: const TextStyle(color: Colors.white),
+            ),
+          ),
+        ],
+      ),
+    );
+    if (confirm == true && context.mounted && p.userId != null) {
+      await context.read<PaymentProvider>().reviewManualPayment(
+            paymentId: p.paymentId,
+            userId: p.userId!,
+            paymentYear: p.paymentYear ?? p.financialYear ?? '',
+            newStatus: 'REJECTED',
+            rejectionReason: reasonCtrl.text.trim(),
+            reviewedBy: 'Super Admin',
+          );
+      onDone?.call();
+    }
   }
 
   Future<void> _showQrAndScheduleModal(
@@ -4659,7 +4843,7 @@ class _SuperAdminDashboardState extends State<SuperAdminDashboard> {
                             final picked = await showDatePicker(
                               context: context,
                               initialDate: DateTime.now(),
-                              firstDate: DateTime(2000),
+                              firstDate: DateTime(1900),
                               lastDate: DateTime(2100),
                             );
                             if (picked != null) {
@@ -5173,7 +5357,7 @@ class _SuperAdminDashboardState extends State<SuperAdminDashboard> {
                             final picked = await showDatePicker(
                               context: context,
                               initialDate: DateTime.now(),
-                              firstDate: DateTime(2000),
+                              firstDate: DateTime(1900),
                               lastDate: DateTime(2100),
                             );
                             if (picked != null) {
@@ -5492,7 +5676,7 @@ class _SuperAdminDashboardState extends State<SuperAdminDashboard> {
                             final picked = await showDatePicker(
                               context: context,
                               initialDate: DateTime.now(),
-                              firstDate: DateTime(2000),
+                              firstDate: DateTime(1900),
                               lastDate: DateTime(2100),
                             );
                             if (picked != null) {

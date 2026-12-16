@@ -46,6 +46,8 @@ class PaymentGateScreen extends StatelessWidget {
     final title = isBlocked ? config.paymentBlockTitle : config.paymentWarningTitle;
     final message = isBlocked ? config.paymentBlockMessage : config.paymentWarningMessage;
     final accentColor = isBlocked ? const Color(0xFFDC2626) : const Color(0xFFD97706);
+    final isPendingApproval =
+        user?.isPaymentPendingForYear(config.currentPaymentYear) ?? false;
 
     return PopScope(
       canPop: !isBlocked,
@@ -142,35 +144,88 @@ class PaymentGateScreen extends StatelessWidget {
                         ),
                       ),
                       const SizedBox(height: AppSpacing.xl),
-                      SizedBox(
-                        width: double.infinity,
-                        child: ElevatedButton.icon(
-                          onPressed: () {
-                            context.push('${AppRoutes.payment}?fromGate=true');
-                          },
-                          icon: const Icon(LucideIcons.qrCode, color: Colors.white, size: 20),
-                          label: const Text(
-                            'Pay Now & Upload Screenshot',
-                            style: TextStyle(
-                              fontSize: 15,
-                              fontWeight: FontWeight.bold,
-                              color: Colors.white,
-                              height: 1.2,
+                      if (isPendingApproval) ...[
+                        Container(
+                          padding: const EdgeInsets.all(AppSpacing.md),
+                          decoration: BoxDecoration(
+                            color: const Color(0xFFD97706).withValues(alpha: 0.1),
+                            borderRadius: BorderRadius.circular(AppRadius.md),
+                            border: Border.all(
+                              color: const Color(0xFFD97706).withValues(alpha: 0.35),
                             ),
                           ),
-                          style: ElevatedButton.styleFrom(
-                            backgroundColor: AppColors.primary,
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 16,
-                              vertical: 14,
-                            ),
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(AppRadius.md),
-                            ),
-                            elevation: 0,
+                          child: Row(
+                            children: [
+                              const Icon(
+                                LucideIcons.clock,
+                                color: Color(0xFFD97706),
+                                size: 22,
+                              ),
+                              const SizedBox(width: 10),
+                              Expanded(
+                                child: Text(
+                                  'Your payment screenshot for ${config.currentPaymentYear} has been submitted and is pending admin approval.',
+                                  style: AppTextStyle.bodySm(
+                                    color: AppColors.onSurface,
+                                  ).copyWith(fontWeight: FontWeight.w600),
+                                ),
+                              ),
+                            ],
                           ),
                         ),
-                      ),
+                        const SizedBox(height: AppSpacing.md),
+                        SizedBox(
+                          width: double.infinity,
+                          child: OutlinedButton.icon(
+                            onPressed: () => authProvider.checkAuthStatus(),
+                            icon: const Icon(LucideIcons.refreshCw, size: 18),
+                            label: const Text(
+                              'Refresh Approval Status',
+                              style: TextStyle(fontWeight: FontWeight.bold),
+                            ),
+                            style: OutlinedButton.styleFrom(
+                              foregroundColor: AppColors.primary,
+                              side: const BorderSide(color: AppColors.primary),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 16,
+                                vertical: 14,
+                              ),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(AppRadius.md),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ] else
+                        SizedBox(
+                          width: double.infinity,
+                          child: ElevatedButton.icon(
+                            onPressed: () {
+                              context.push('${AppRoutes.payment}?fromGate=true');
+                            },
+                            icon: const Icon(LucideIcons.qrCode, color: Colors.white, size: 20),
+                            label: const Text(
+                              'Pay Now & Upload Screenshot',
+                              style: TextStyle(
+                                fontSize: 15,
+                                fontWeight: FontWeight.bold,
+                                color: Colors.white,
+                                height: 1.2,
+                              ),
+                            ),
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: AppColors.primary,
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 16,
+                                vertical: 14,
+                              ),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(AppRadius.md),
+                              ),
+                              elevation: 0,
+                            ),
+                          ),
+                        ),
                       if (!isBlocked) ...[
                         const SizedBox(height: AppSpacing.sm),
                         SizedBox(

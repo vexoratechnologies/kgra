@@ -58,16 +58,33 @@ class UserModel {
     this.yearlyPayments = const {},
   });
 
-  /// Returns true if the user has a non-rejected payment recorded for [year].
+  /// Returns true if the user has an approved/verified payment recorded for [year].
   bool hasPaidForYear(String year) {
     if (year.trim().isEmpty) return false;
     final key = year.trim();
     final yearEntry = yearlyPayments[key];
-    if (yearEntry is Map &&
-        yearEntry['status']?.toString().toUpperCase() == 'REJECTED') {
-      return false;
+    if (yearEntry is Map) {
+      final status = yearEntry['status']?.toString().toUpperCase() ?? '';
+      if (status == 'REJECTED' || status == 'PENDING' || status == 'SUBMITTED') {
+        return false;
+      }
+      if (status == 'APPROVED' || status == 'VERIFIED' || status == 'SUCCESS') {
+        return true;
+      }
     }
     return paidYears.contains(key);
+  }
+
+  /// Returns true if the user's payment proof for [year] is awaiting admin approval.
+  bool isPaymentPendingForYear(String year) {
+    if (year.trim().isEmpty) return false;
+    final key = year.trim();
+    final yearEntry = yearlyPayments[key];
+    if (yearEntry is Map) {
+      final status = yearEntry['status']?.toString().toUpperCase() ?? '';
+      return status == 'PENDING' || status == 'SUBMITTED';
+    }
+    return false;
   }
 
   /// Returns a normalized list of all unique designations the user holds,

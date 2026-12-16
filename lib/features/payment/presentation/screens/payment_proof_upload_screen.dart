@@ -1,11 +1,9 @@
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
-import 'package:go_router/go_router.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:lucide_icons/lucide_icons.dart';
 import 'package:provider/provider.dart';
 
-import '../../../../core/routes/app_routes.dart';
 import '../../../../core/services/storage_service.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../../core/theme/app_radius.dart';
@@ -119,14 +117,10 @@ class _PaymentProofUploadScreenState extends State<PaymentProofUploadScreen> {
       if (!mounted) return;
       AppSnackBar.showSuccess(
         context,
-        'Payment screenshot submitted for $year! Your membership is active.',
+        'Payment screenshot submitted for $year! Waiting for admin approval.',
       );
 
-      if (widget.fromGate) {
-        context.go(AppRoutes.home);
-      } else {
-        Navigator.of(context).pop(true);
-      }
+      Navigator.of(context).pop(true);
     } catch (e) {
       if (mounted) {
         AppSnackBar.showError(context, 'Upload failed: $e');

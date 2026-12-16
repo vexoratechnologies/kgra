@@ -96,9 +96,11 @@ class _PaymentScreenState extends State<PaymentScreen>
     final isPaymentAllowed = paymentProvider.isPaymentAllowed;
     final currentYear = paymentProvider.config.currentPaymentYear;
     final hasPaid = user?.hasPaidForYear(currentYear) ?? false;
+    final isPendingApproval = user?.isPaymentPendingForYear(currentYear) ?? false;
     final showStickyUploadBar = isConfigLoaded &&
         (isPaymentAllowed || widget.fromGate) &&
         !hasPaid &&
+        !isPendingApproval &&
         _tabController.index == 0;
 
     return Scaffold(
@@ -204,6 +206,29 @@ class _PaymentScreenState extends State<PaymentScreen>
             )
           : (!isPaymentAllowed && !widget.fromGate)
           ? _buildReviewSafeView()
+          : hasPaid
+          ? Column(
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(
+                    AppSpacing.lg,
+                    AppSpacing.lg,
+                    AppSpacing.lg,
+                    0,
+                  ),
+                  child: _StatusBanner(
+                    color: const Color(0xFF10B981),
+                    icon: LucideIcons.checkCircle2,
+                    title: 'Membership Paid for $currentYear',
+                    subtitle:
+                        'Your annual membership payment has been approved. No further payment is needed for $currentYear.',
+                  ),
+                ),
+                Expanded(
+                  child: _buildPaymentHistory(paymentProvider, user?.uid ?? ''),
+                ),
+              ],
+            )
           : Column(
               children: [
                 Container(
@@ -296,6 +321,7 @@ class _PaymentScreenState extends State<PaymentScreen>
     final config = provider.config;
     final currentYear = config.currentPaymentYear;
     final hasPaid = user?.hasPaidForYear(currentYear) ?? false;
+    final isPendingApproval = user?.isPaymentPendingForYear(currentYear) ?? false;
     final yearMap = user?.yearlyPayments[currentYear];
     final yearStatus = (yearMap is Map)
         ? yearMap['status']?.toString().toUpperCase()
@@ -369,10 +395,17 @@ class _PaymentScreenState extends State<PaymentScreen>
             _StatusBanner(
               color: const Color(0xFF10B981),
               icon: LucideIcons.checkCircle2,
-              title: 'Paid for $currentYear (${yearStatus ?? "SUBMITTED"})',
-              subtitle: yearStatus == 'VERIFIED'
-                  ? 'Your annual membership payment has been verified by the admin.'
-                  : 'Your payment screenshot has been submitted and is active.',
+              title: 'Paid for $currentYear (${yearStatus ?? "APPROVED"})',
+              subtitle:
+                  'Your annual membership payment has been approved by the admin.',
+            )
+          else if (isPendingApproval)
+            const _StatusBanner(
+              color: Color(0xFFD97706),
+              icon: LucideIcons.clock,
+              title: 'Payment Pending Admin Approval',
+              subtitle:
+                  'Your payment screenshot has been uploaded and is waiting for admin approval.',
             )
           else if (yearStatus == 'REJECTED')
             _StatusBanner(
@@ -384,7 +417,7 @@ class _PaymentScreenState extends State<PaymentScreen>
                   : 'Please upload a valid payment screenshot for $currentYear.',
             ),
 
-          if (hasPaid || yearStatus == 'REJECTED')
+          if (hasPaid || isPendingApproval || yearStatus == 'REJECTED')
             const SizedBox(height: AppSpacing.md),
 
           // QR Code Card from Firestore PAYMENT_QR

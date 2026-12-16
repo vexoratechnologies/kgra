@@ -368,7 +368,7 @@ class PaymentFirebaseService {
       zone: zone,
       amount: amount,
       currency: 'INR',
-      status: 'APPROVED',
+      status: 'PENDING',
       purpose: 'ANNUAL_MEMBERSHIP_FEE',
       purposeLabel: 'Annual Membership ($paymentYear)',
       financialYear: paymentYear,
@@ -389,17 +389,14 @@ class PaymentFirebaseService {
         .doc(docId)
         .set(payment.toMap(), SetOptions(merge: true));
 
-    // Update USERS document with year-keyed payment history (never overwrites prior years)
+    // Update USERS document with year-keyed pending approval entry (never overwrites prior years)
     await _firestore.collection(usersCollection).doc(userId).set({
-      'isMemberPaid': true,
-      'lastPaidYear': paymentYear,
-      'paidYears': FieldValue.arrayUnion([paymentYear]),
       'lastPaymentId': docId,
       'lastPaymentDate': FieldValue.serverTimestamp(),
       'yearlyPayments': {
         paymentYear: {
           'paymentId': docId,
-          'status': 'APPROVED',
+          'status': 'PENDING',
           'amount': amount,
           'screenshotUrl': screenshotUrl,
           if (transactionRef != null && transactionRef.trim().isNotEmpty)
@@ -445,7 +442,7 @@ class PaymentFirebaseService {
           },
         },
       }, SetOptions(merge: true));
-    } else if (normalizedStatus == 'VERIFIED') {
+    } else if (normalizedStatus == 'APPROVED' || normalizedStatus == 'VERIFIED') {
       await _firestore.collection(usersCollection).doc(userId).set({
         'isMemberPaid': true,
         'lastPaidYear': paymentYear,
@@ -453,7 +450,7 @@ class PaymentFirebaseService {
         'yearlyPayments': {
           paymentYear: {
             'paymentId': paymentId,
-            'status': 'VERIFIED',
+            'status': normalizedStatus,
             'reviewedAt': DateTime.now().toIso8601String(),
           },
         },

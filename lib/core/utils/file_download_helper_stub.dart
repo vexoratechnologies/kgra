@@ -25,11 +25,15 @@ Future<String?> downloadFilePlatform({
       return file.path;
     } else {
       // Desktop: macOS, Windows, Linux
+      final dotIndex = fileName.lastIndexOf('.');
+      final ext = (dotIndex != -1 && dotIndex < fileName.length - 1)
+          ? fileName.substring(dotIndex + 1).toLowerCase()
+          : '';
       final savePath = await FilePicker.platform.saveFile(
-        dialogTitle: 'Save Spreadsheet File',
+        dialogTitle: ext == 'pdf' ? 'Save PDF File' : 'Save File',
         fileName: fileName,
-        type: FileType.custom,
-        allowedExtensions: ['xlsx'],
+        type: ext.isNotEmpty ? FileType.custom : FileType.any,
+        allowedExtensions: ext.isNotEmpty ? [ext] : null,
         bytes: bytes,
       );
 
